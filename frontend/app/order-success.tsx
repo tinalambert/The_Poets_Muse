@@ -47,6 +47,10 @@ export default function OrderSuccess() {
           setStatus("paid");
           return;
         }
+        if (s.status === "error") {
+          setStatus("error");
+          return;
+        }
         if (s.status === "expired") {
           setStatus("expired");
           return;
