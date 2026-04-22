@@ -1,0 +1,109 @@
+{
+  "theme": "light",
+  "archetype": "1 - Organic & Earthy (Vintage Typewriter Variant)",
+  "design_philosophy": "Tactile, nostalgic, and emotional. The app should feel like a mechanical vintage typewriter and thick cream paper. Every interaction should have the physical weight of analog machinery.",
+  "colors": {
+    "background": {
+      "base": "#F4F1EA",
+      "surface": "#FCFAF8",
+      "overlay": "rgba(45, 43, 42, 0.4)"
+    },
+    "text": {
+      "primary": "#2D2B2A",
+      "secondary": "#6A655F",
+      "accent": "#BA3228"
+    },
+    "brand": {
+      "primary": "#BA3228",
+      "primary_hover": "#A02820",
+      "primary_active": "#8A211A",
+      "border": "#D8D3C8"
+    }
+  },
+  "typography": {
+    "primary_font": "IBM Plex Mono, Courier Prime, ui-monospace, SFMono-Regular, monospace",
+    "secondary_font": "Playfair Display, Georgia, serif",
+    "scale": {
+      "h1": "text-4xl sm:text-5xl font-mono tracking-tighter leading-none text-[#2D2B2A]",
+      "h2": "text-2xl sm:text-3xl font-mono tracking-tight text-[#2D2B2A]",
+      "h3": "text-xl font-mono text-[#2D2B2A]",
+      "body": "text-base font-mono text-[#2D2B2A] leading-relaxed",
+      "small": "text-sm font-mono text-[#6A655F] uppercase tracking-[0.1em]",
+      "stamp": "text-lg font-mono text-[#BA3228] uppercase tracking-[0.2em] font-bold"
+    }
+  },
+  "spacing_and_layout": {
+    "container": "max-w-md mx-auto w-full min-h-screen pb-24 px-4 sm:px-6",
+    "padding_scale": "Use generous padding (p-6, p-8) inside cards to mimic the margins of typed paper.",
+    "alignment": "Mobile-first, single column. Elements should feel slightly asymmetrical (e.g., slight rotation on the paper card) to break digital perfection."
+  },
+  "components": {
+    "generate_button": {
+      "description": "The Hero Interaction. Must feel like a heavy mechanical typewriter key.",
+      "classes": "w-full bg-[#BA3228] text-[#FCFAF8] font-mono tracking-[0.15em] uppercase p-5 rounded-sm shadow-[0_6px_0_0_#8A211A] active:translate-y-[6px] active:shadow-none transition-all duration-75 ease-in-out border border-[#8A211A] flex items-center justify-center gap-2",
+      "data_testid": "generate-prompt-button"
+    },
+    "prompt_card": {
+      "description": "The piece of paper. Should look like it was just typed and handed to the user.",
+      "classes": "relative bg-[#FCFAF8] border border-[#D8D3C8] shadow-[0_12px_40px_-12px_rgba(45,43,42,0.2)] p-6 sm:p-8 transform transition-transform duration-500",
+      "inner_elements": {
+        "perforation_line": "border-t-2 border-dashed border-[#D8D3C8] my-4",
+        "red_stamp": "absolute top-4 right-4 rotate-[12deg] border-2 border-[#BA3228] text-[#BA3228] px-2 py-1 opacity-80 mix-blend-multiply"
+      },
+      "data_testid": "poetry-prompt-card"
+    },
+    "filter_chip": {
+      "description": "Category selection pills.",
+      "default_classes": "px-4 py-2 rounded-full border border-[#2D2B2A] bg-transparent text-[#2D2B2A] font-mono text-sm transition-colors",
+      "active_classes": "px-4 py-2 rounded-full border border-[#2D2B2A] bg-[#2D2B2A] text-[#FCFAF8] font-mono text-sm transition-colors"
+    },
+    "navigation_bottom": {
+      "description": "Tab bar for History/Favorites.",
+      "classes": "fixed bottom-0 left-0 right-0 max-w-md mx-auto bg-[#F4F1EA]/90 backdrop-blur-md border-t border-[#D8D3C8] px-6 py-4 flex justify-around items-center z-50"
+    }
+  },
+  "motion": {
+    "card_entrance": "Slide up and fade in, resembling paper feeding through a roller. (e.g., animate-in fade-in slide-in-from-bottom-12 duration-700 ease-out)",
+    "button_press": "Snappy, immediate physical depression (translate-y and shadow collapse).",
+    "micro_interactions": "Heart icon for save should scale up then settle on click. (active:scale-125 transition-transform)"
+  },
+  "media": {
+    "image_urls": [
+      {
+        "url": "https://images.pexels.com/photos/235985/pexels-photo-235985.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+        "category": "background_texture",
+        "description": "High-resolution vintage parchment texture. Use this as a subtle fixed background layer for the entire app with opacity-30 and mix-blend-multiply to give the digital screen a paper feel."
+      },
+      {
+        "url": "https://images.unsplash.com/reserve/LJIZlzHgQ7WPSh5KVTCB_Typewriter.jpg?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMzl8MHwxfHNlYXJjaHwxfHx2aW50YWdlJTIwdHlwZXdyaXRlcnxlbnwwfHx8fDE3NzY4MjYyMDh8MA&ixlib=rb-4.1.0&q=85",
+        "category": "empty_state_illustration",
+        "description": "Vintage typewriter. Use this on the History or Favorites tab when empty, styled with a grayscale filter and low opacity (opacity-40 mix-blend-luminosity) to match the vintage aesthetic."
+      }
+    ],
+    "icons": {
+      "library": "lucide-react",
+      "stroke_width": 1.5,
+      "usage": "Use icons sparsely. Heart (Favorites), History (Clock/Archive), Share, Copy. Icons must take on the #2D2B2A ink color, or #BA3228 when active/saved."
+    }
+  },
+  "accessibility_and_testing": {
+    "contrast": "Text (#2D2B2A) against Cream (#F4F1EA) exceeds APCA readability standards. Ensure Red (#BA3228) is only used on light backgrounds.",
+    "data_testids": [
+      "generate-prompt-button",
+      "poetry-prompt-card",
+      "category-filter-scroll",
+      "save-favorite-button",
+      "share-prompt-button",
+      "history-tab",
+      "favorites-tab"
+    ]
+  },
+  "instructions_to_main_agent": [
+    "This is a mobile-first UI masquerading as a web app. Ensure max-w-md and mx-auto are used to keep it constrained like a phone screen.",
+    "Do NOT use pure black (#000000) or pure white (#FFFFFF). Stick strictly to the charcoal (#2D2B2A) and cream/ivory (#F4F1EA, #FCFAF8) palette.",
+    "The 'Generate Prompt' button is the core feature. Implement the custom box-shadow and active state exactly as defined to mimic a mechanical key.",
+    "Apply a subtle SVG noise filter or use the provided background texture image with low opacity on the body to break the clean digital look.",
+    "Never center-align paragraphs in the prompt card. Typewriters type left-aligned. Ragged right edge is perfect.",
+    "Use standard HTML/Tailwind for the layout since Shadcn's rigid cards do not fit the organic rotated paper vibe. You can use Shadcn for bottom sheet or dialogs if needed, but strip their default borders and use our custom colors."
+  ]
+}
