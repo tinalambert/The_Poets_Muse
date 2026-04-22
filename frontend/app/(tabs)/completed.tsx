@@ -178,6 +178,7 @@ export default function CompletedScreen() {
         horizontal
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.filterRow}
+        style={styles.filterScroll}
         testID="completed-filter-scroll"
       >
         {CATEGORIES.map((c) => {
@@ -270,6 +271,7 @@ const styles = StyleSheet.create({
   btnSolidText: { fontFamily: FONTS.mono, fontSize: 10, color: COLORS.paperSurface, letterSpacing: 1.8, fontWeight: "700" },
   btnGhost: { borderWidth: 1, borderColor: COLORS.ink, backgroundColor: "transparent" },
   btnGhostText: { fontFamily: FONTS.mono, fontSize: 10, color: COLORS.ink, letterSpacing: 1.8, fontWeight: "700" },
+  filterScroll: { flexGrow: 0, maxHeight: 56 },
   filterRow: { gap: 8, paddingHorizontal: 20, paddingTop: 10, paddingBottom: 6 },
   chip: {
     borderWidth: 1, borderColor: COLORS.ink, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16,
