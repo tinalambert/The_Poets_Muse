@@ -115,7 +115,19 @@ export default function HistoryScreen() {
             onSave={() => handleSave(item)}
             onShare={() => handleCopy(item)}
             onDelete={() => handleDelete(item.id)}
+            onWrite={() =>
+              router.push({
+                pathname: "/draft/[id]",
+                params: {
+                  id: item.id,
+                  persona: item.persona,
+                  scenario: item.scenario,
+                  category: item.category,
+                },
+              })
+            }
             saved={savedIds.has(item.id)}
+            hasDraft={draftIds.has(item.id)}
             testIDPrefix={`history-${item.id}`}
           />
         )}
