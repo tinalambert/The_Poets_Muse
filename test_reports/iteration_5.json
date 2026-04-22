@@ -1,0 +1,35 @@
+{
+  "summary": "Iteration 5 — Export-to-card feature tested end-to-end on web preview (390x844). Flow works: draft-export-btn on draft screen routes to /export/<id> preserving persona, scenario, category query params. Export screen renders all required elements — back button, format toggle chips, preview card (persona 'From: Marcus, 34', scenario, MEMORIAL category stamp, 'I WROTE' section with actual draft text, 'POET'S MUSE · TYPED FOR YOU' footer signature), and DOWNLOAD button. Format toggle verified via measured DOM dimensions: portrait card = 380x475 (4:5 ratio 1.25), square card = 380x380 (1:1 ratio 1.00). Footnote string also swaps between 'renders at 1080 × 1350' and 'renders at 1080 × 1080'. export-save-btn correctly NOT rendered on web (Platform.OS check works). Share button labeled 'DOWNLOAD' on web and not aria-disabled when poem text exists. Clicking DOWNLOAD produces zero JS errors and zero page errors. Regressions: Home/Muse, History (WRITE→CONTINUE), Favorites, Settings all load without error. ONE TESTING-ONLY ISSUE: the testID 'export-preview' does not reach the DOM — react-native-view-shot's web wrapper does not forward the testID prop. The preview itself renders correctly; this only affects automated selector access.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "/app/frontend/app/export/[id].tsx ViewShot",
+        "issue": "testID='export-preview' set on <ViewShot> does not propagate to the DOM on web (react-native-view-shot web build does not forward testID). Visual preview renders correctly. Recommend wrapping ViewShot in <View testID=\"export-preview\"> OR passing testID via a nested View child so automation can find the preview container.",
+        "testID": "export-preview",
+        "priority": "LOW"
+      }
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/test_reports/iteration_4.json"],
+  "action_items": [
+    "(Optional, LOW) Wrap ViewShot with a <View testID=\"export-preview\"> in /app/frontend/app/export/[id].tsx so the preview container is addressable by automation on web. Example: move testID from ViewShot onto an outer View that contains ViewShot."
+  ],
+  "critical_code_review_comments": [
+    "export/[id].tsx is clean, uses StyleSheet.create, wraps all text in <Text>, reads EXPO_PUBLIC_BACKEND_URL via api.ts, and correctly uses Platform.OS === 'web' to hide SAVE TO PHOTOS button and switch SHARE label to DOWNLOAD.",
+    "draft/[id].tsx correctly calls handleSaveNow() before navigating to /export to ensure latest draft text is persisted for the GET /api/drafts/<id> fetch on the export screen.",
+    "Query param forwarding from draft → export works (persona, scenario, category all appear in URL after click).",
+    "captureRef uses result:'data-uri' on web and tmpfile on native — correct.",
+    "No hardcoded URLs; no MongoDB _id leakage observed in /api/drafts response (draft text loaded fine)."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "not tested (frontend-only iteration)", "frontend": "100% of required flows pass; 1 minor testID propagation issue"},
+  "seed_data_creation": "None. Used existing draft 6219b665-a85a-4c69-b1cf-3a6be2def1df (Marcus, 34 / grief) which already had saved text 'Notes'.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Export-to-card flow is production-ready on web. draft-export-btn → /export/[id] routing, format toggle (4:5 ↔ 1:1), DOWNLOAD action, DOM content, and Platform.OS gating all verified. Only nit: export-preview testID not in DOM because ViewShot's web wrapper drops it — either add an outer View with that testID, or testing agents should use a text-based selector (e.g. page.locator('text=A STRANGER ASKED')) to reach the preview card. No backend changes needed.",
+  "rca_of_issue": "ViewShot from react-native-view-shot on web renders to a DOM container but its web shim does not forward arbitrary props like testID to the rendered div. Fix: move testID='export-preview' onto an outer View wrapping <ViewShot>, OR add an inner <View testID='export-preview-inner'> as the first child of ViewShot. Non-blocking since visual card renders fully and all interactive testIDs (export-back-btn, format-portrait, format-square, export-share-btn) work."
+}

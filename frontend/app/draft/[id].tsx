@@ -88,9 +88,29 @@ export default function DraftScreen() {
             <Text style={styles.backText}>Back</Text>
           </TouchableOpacity>
           <Text style={styles.topKicker}>— THE DESK —</Text>
-          <TouchableOpacity onPress={handleCopy} testID="draft-copy-btn">
-            <Ionicons name="copy-outline" size={22} color={COLORS.ink} />
-          </TouchableOpacity>
+          <View style={styles.topRight}>
+            <TouchableOpacity
+              onPress={async () => {
+                await handleSaveNow();
+                router.push({
+                  pathname: "/export/[id]",
+                  params: {
+                    id: id as string,
+                    persona: persona || "",
+                    scenario: scenario || "",
+                    category: category || "",
+                  },
+                });
+              }}
+              testID="draft-export-btn"
+              style={styles.topIconBtn}
+            >
+              <Ionicons name="image-outline" size={22} color={COLORS.ink} />
+            </TouchableOpacity>
+            <TouchableOpacity onPress={handleCopy} testID="draft-copy-btn" style={styles.topIconBtn}>
+              <Ionicons name="copy-outline" size={22} color={COLORS.ink} />
+            </TouchableOpacity>
+          </View>
         </View>
 
         <ScrollView
@@ -159,6 +179,8 @@ const styles = StyleSheet.create({
     borderBottomColor: COLORS.border,
   },
   backBtn: { flexDirection: "row", alignItems: "center" },
+  topRight: { flexDirection: "row", alignItems: "center", gap: 4 },
+  topIconBtn: { padding: 6 },
   backText: { fontFamily: FONTS.mono, fontSize: 14, color: COLORS.ink, marginLeft: 4 },
   topKicker: {
     fontFamily: FONTS.mono,
