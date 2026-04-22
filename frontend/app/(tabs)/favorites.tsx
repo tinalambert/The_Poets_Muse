@@ -54,18 +54,8 @@ export default function FavoritesScreen() {
   return (
     <SafeAreaView style={styles.root} edges={["top"]}>
       <View style={styles.header}>
-        <View>
-          <Text style={styles.kicker}>— KEEPSAKES —</Text>
-          <Text style={styles.title}>Favorites</Text>
-        </View>
-        <TouchableOpacity
-          onPress={() => router.push("/chapbook")}
-          style={styles.chapBtn}
-          testID="open-chapbook-btn"
-        >
-          <Ionicons name="book-outline" size={16} color={COLORS.paperSurface} />
-          <Text style={styles.chapText}>CHAPBOOK</Text>
-        </TouchableOpacity>
+        <Text style={styles.kicker}>— KEEPSAKES —</Text>
+        <Text style={styles.title}>Favorites</Text>
       </View>
 
       <FlatList

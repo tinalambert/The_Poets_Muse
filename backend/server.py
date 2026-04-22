@@ -1,4 +1,4 @@
-from fastapi import FastAPI, APIRouter
+from fastapi import FastAPI, APIRouter, HTTPException
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -59,6 +59,9 @@ class Draft(BaseModel):
     text: str
     updated_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     word_count: int = 0
+    finished: bool = False
+    finished_at: Optional[str] = None
+    prompt_snapshot: Optional[dict] = None
 
 
 class Stats(BaseModel):
@@ -375,11 +378,13 @@ async def save_draft(prompt_id: str, payload: DraftPayload):
         prompt_id=prompt_id,
         text=payload.text,
         word_count=wc,
+        finished=bool(existing and existing.get("finished")),
+        finished_at=existing.get("finished_at") if existing else None,
+        prompt_snapshot=existing.get("prompt_snapshot") if existing else None,
     )
     await db.drafts.replace_one(
         {"prompt_id": prompt_id}, draft.model_dump(), upsert=True
     )
-    # If the user just crossed from empty to having content, count a poem written
     was_empty = (not existing) or (not existing.get("text", "").strip())
     now_has = bool(payload.text.strip())
     if was_empty and now_has:
@@ -387,6 +392,50 @@ async def save_draft(prompt_id: str, payload: DraftPayload):
     else:
         await _bump_streak(increment_poems=False)
     return draft
+
+
+async def _prompt_snapshot(prompt_id: str) -> Optional[dict]:
+    doc = await db.history.find_one({"id": prompt_id}, {"_id": 0})
+    if not doc:
+        doc = await db.favorites.find_one({"id": prompt_id}, {"_id": 0})
+    return doc
+
+
+@api_router.post("/drafts/{prompt_id}/finish", response_model=Draft)
+async def finish_draft(prompt_id: str):
+    existing = await db.drafts.find_one({"prompt_id": prompt_id}, {"_id": 0})
+    if not existing or not (existing.get("text") or "").strip():
+        raise HTTPException(status_code=400, detail="Cannot finish an empty draft")
+    snapshot = existing.get("prompt_snapshot") or await _prompt_snapshot(prompt_id)
+    updated = {
+        **existing,
+        "finished": True,
+        "finished_at": datetime.now(timezone.utc).isoformat(),
+        "prompt_snapshot": snapshot,
+    }
+    await db.drafts.replace_one({"prompt_id": prompt_id}, updated, upsert=True)
+    await _bump_streak(increment_poems=False)
+    return Draft(**updated)
+
+
+@api_router.post("/drafts/{prompt_id}/unfinish", response_model=Draft)
+async def unfinish_draft(prompt_id: str):
+    existing = await db.drafts.find_one({"prompt_id": prompt_id}, {"_id": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="No draft")
+    updated = {**existing, "finished": False, "finished_at": None}
+    await db.drafts.replace_one({"prompt_id": prompt_id}, updated, upsert=True)
+    return Draft(**updated)
+
+
+@api_router.get("/completed")
+async def list_completed():
+    docs = await db.drafts.find({"finished": True}, {"_id": 0}).sort("finished_at", -1).to_list(500)
+    out = []
+    for d in docs:
+        snap = d.get("prompt_snapshot") or await _prompt_snapshot(d["prompt_id"])
+        out.append({"draft": Draft(**d).model_dump(), "prompt": snap})
+    return out
 
 
 @api_router.delete("/drafts/{prompt_id}")

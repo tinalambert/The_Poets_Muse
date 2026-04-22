@@ -72,16 +72,53 @@ export const api = {
   deleteFavorite: (id: string) =>
     req<{ deleted: number }>(`/prompts/favorites/${id}`, { method: "DELETE" }),
   getDraft: (promptId: string) =>
-    req<{ prompt_id: string; text: string; word_count: number; updated_at?: string }>(
-      `/drafts/${promptId}`
-    ),
+    req<{
+      prompt_id: string;
+      text: string;
+      word_count: number;
+      updated_at?: string;
+      finished?: boolean;
+      finished_at?: string | null;
+    }>(`/drafts/${promptId}`),
   saveDraft: (promptId: string, text: string) =>
-    req<{ prompt_id: string; text: string; word_count: number; updated_at?: string }>(
-      `/drafts/${promptId}`,
-      { method: "PUT", body: JSON.stringify({ text }) }
+    req<{
+      prompt_id: string;
+      text: string;
+      word_count: number;
+      updated_at?: string;
+      finished?: boolean;
+      finished_at?: string | null;
+    }>(`/drafts/${promptId}`, {
+      method: "PUT",
+      body: JSON.stringify({ text }),
+    }),
+  finishDraft: (promptId: string) =>
+    req<{ prompt_id: string; finished: boolean; finished_at: string | null }>(
+      `/drafts/${promptId}/finish`,
+      { method: "POST" }
+    ),
+  unfinishDraft: (promptId: string) =>
+    req<{ prompt_id: string; finished: boolean; finished_at: string | null }>(
+      `/drafts/${promptId}/unfinish`,
+      { method: "POST" }
     ),
   deleteDraft: (promptId: string) =>
     req<{ deleted: number }>(`/drafts/${promptId}`, { method: "DELETE" }),
+  completed: () =>
+    req<
+      {
+        draft: {
+          prompt_id: string;
+          text: string;
+          word_count: number;
+          updated_at?: string;
+          finished: boolean;
+          finished_at: string | null;
+          prompt_snapshot?: Prompt | null;
+        };
+        prompt: Prompt | null;
+      }[]
+    >("/completed"),
   stats: () =>
     req<{
       current_streak: number;

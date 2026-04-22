@@ -1,0 +1,37 @@
+{
+  "summary": "Iteration 9 (MARK AS FINISHED / Completed tab / Chapbook-from-completed) passes end-to-end. Backend: 9/9 pytest in test_iteration9.py green - /api/completed returns [] baseline, finish on empty draft returns 400, finish happy path sets finished=true + finished_at + persists prompt_snapshot, /api/completed is sorted newest-first and excludes _id, PUT preserves finished flag on text edit, unfinish flips back. Frontend (mobile 390x844): draft-finish-btn renders below SAVE showing 'MARK AS FINISHED' then toggles to 'FINISHED · TAP TO UNFINISH' after tap, empty-text tap shows alert. Bottom tab 'Completed' sits between Favorites and (none) with checkmark-done icon. /tabs/completed shows 'PORTFOLIO / Completed' masthead with visible CHAPBOOK header button (open-chapbook-btn) and 2 completed-row-<id> cards rendered for finished poems. /tabs/favorites no longer has the chapbook button (0 on fresh nav). /chapbook now pulls /api/completed - 2 rows, DOWNLOAD CHAPBOOK PDF button, title input, no 'no favorites' copy.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/chapbook", "issues": ["Subtitle still reads 'Select up to 20 poems from your favorites (those with a written draft are ticked by default)' — since chapbook now compiles from finished poems, copy should say 'from your finished poems'. Minor copy bug, not a blocker."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration9.py",
+    "/app/test_reports/pytest/iteration9_results.xml"
+  ],
+  "action_items": [
+    "(Optional, copy) Update /app/frontend/app/chapbook.tsx subtitle to reference finished poems instead of favorites.",
+    "(Optional, minor) chapbook.tsx has both useFocusEffect(load) AND useEffect(()=>load()) — useFocusEffect alone is enough; harmless but double-fetches on initial mount."
+  ],
+  "critical_code_review_comments": [
+    "server.py save_draft correctly preserves finished/finished_at/prompt_snapshot from existing doc — verified via test_put_preserves_finished_flag.",
+    "/api/completed projects _id out and falls back to _prompt_snapshot(history|favorites) when snapshot missing — good self-contained design.",
+    "Draft model adds finished (bool, default False), finished_at (Optional[str]), prompt_snapshot (Optional[dict]) — backward compatible.",
+    "Frontend (tabs)/_layout.tsx registers completed tab after favorites — icon checkmark-done-outline matches spec.",
+    "draft/[id].tsx handleToggleFinish saves draft before flipping and blocks empty-text finish with native Alert — spec compliant.",
+    "favorites.tsx styles still contain unused chapBtn/chapText classes (dead style, harmless)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration9.py (new)"
+  ],
+  "success_rate": {"backend": "100% (9/9)", "frontend": "100% (all critical flows)"},
+  "seed_data_creation": "Tests create/finish drafts against live test_database (cleanup via DELETE /drafts/{id}). Two finished poems remain in DB after run for manual verification; safe to clear.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Completed tab flow (finish→completed→chapbook) verified on external URL with mobile viewport 390x844. Note: expo-router tabs keep previously-visited screens mounted in DOM; when asserting 'chap btn NOT on favorites' always use .is_visible() or fresh page.goto('/favorites'), not raw count.",
+  "rca_of_issue": "N/A - no bugs found. One cosmetic copy issue on /chapbook subtitle."
+}

@@ -29,13 +29,18 @@ export default function DraftScreen() {
   const [text, setText] = useState("");
   const [loading, setLoading] = useState(true);
   const [savedAt, setSavedAt] = useState<string | null>(null);
+  const [finished, setFinished] = useState(false);
+  const [busyFinish, setBusyFinish] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!id) return;
     api
-      .getDraft(id)
-      .then((d) => setText(d.text || ""))
+      .getDraft(id as string)
+      .then((d) => {
+        setText(d.text || "");
+        setFinished(!!d.finished);
+      })
       .catch(() => {})
       .finally(() => setLoading(false));
   }, [id]);
@@ -60,6 +65,29 @@ export default function DraftScreen() {
   const handleSaveNow = async () => {
     if (saveTimer.current) clearTimeout(saveTimer.current);
     await persistNow(text);
+  };
+
+  const handleToggleFinish = async () => {
+    if (!id || busyFinish) return;
+    if (!finished && !text.trim()) {
+      Alert.alert("Nothing to finish", "Write something first.");
+      return;
+    }
+    setBusyFinish(true);
+    try {
+      await handleSaveNow();
+      if (finished) {
+        await api.unfinishDraft(id as string);
+        setFinished(false);
+      } else {
+        await api.finishDraft(id as string);
+        setFinished(true);
+      }
+    } catch {
+      Alert.alert("Couldn't update", "Try again.");
+    } finally {
+      setBusyFinish(false);
+    }
   };
 
   const handleCopy = async () => {
@@ -160,6 +188,36 @@ export default function DraftScreen() {
               <Text style={styles.saveBtnText}>SAVE</Text>
             </TouchableOpacity>
           </View>
+
+          <TouchableOpacity
+            onPress={handleToggleFinish}
+            disabled={busyFinish || loading}
+            testID="draft-finish-btn"
+            style={[
+              styles.finishBtn,
+              finished ? styles.finishBtnActive : styles.finishBtnIdle,
+            ]}
+          >
+            {busyFinish ? (
+              <ActivityIndicator color={finished ? COLORS.ink : COLORS.paperSurface} />
+            ) : (
+              <>
+                <Ionicons
+                  name={finished ? "checkmark-circle" : "checkmark-circle-outline"}
+                  size={20}
+                  color={finished ? COLORS.ink : COLORS.paperSurface}
+                />
+                <Text
+                  style={[
+                    styles.finishBtnText,
+                    finished && { color: COLORS.ink },
+                  ]}
+                >
+                  {finished ? "FINISHED · TAP TO UNFINISH" : "MARK AS FINISHED"}
+                </Text>
+              </>
+            )}
+          </TouchableOpacity>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -261,5 +319,31 @@ const styles = StyleSheet.create({
     color: COLORS.paperSurface,
     letterSpacing: 2,
     fontWeight: "700",
+  },
+  finishBtn: {
+    marginTop: 20,
+    paddingVertical: 14,
+    paddingHorizontal: 18,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    borderWidth: 1.5,
+  },
+  finishBtnIdle: {
+    backgroundColor: COLORS.red,
+    borderColor: COLORS.redDark,
+  },
+  finishBtnActive: {
+    backgroundColor: COLORS.paperSurface,
+    borderColor: COLORS.ink,
+  },
+  finishBtnText: {
+    fontFamily: FONTS.mono,
+    fontSize: 12,
+    color: COLORS.paperSurface,
+    letterSpacing: 2,
+    fontWeight: "700",
+    textTransform: "uppercase",
   },
 });

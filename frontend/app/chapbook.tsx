@@ -19,10 +19,20 @@ import { api, CATEGORY_LABELS, type Prompt } from "../src/api";
 import { COLORS, FONTS } from "../src/theme";
 import { chapbookHtml, type CardData } from "../src/cardHtml";
 
+type Row = {
+  draft: {
+    prompt_id: string;
+    text: string;
+    word_count: number;
+    finished_at: string | null;
+    prompt_snapshot?: Prompt | null;
+  };
+  prompt: Prompt | null;
+};
+
 export default function ChapbookScreen() {
   const router = useRouter();
-  const [favs, setFavs] = useState<Prompt[]>([]);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [rows, setRows] = useState<Row[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [profile, setProfile] = useState<{
     handle: string;
@@ -36,26 +46,18 @@ export default function ChapbookScreen() {
   const load = useCallback(async () => {
     try {
       setLoading(true);
-      const [favorites, p, allDrafts] = await Promise.all([
-        api.favorites(),
+      const [completed, p] = await Promise.all([
+        api.completed(),
         api.profile().catch(() => ({
           handle: "",
           commission_url: "",
           watermark_enabled: false,
         })),
-        fetch(
-          `${process.env.EXPO_PUBLIC_BACKEND_URL || ""}/api/drafts`
-        ).then((r) => (r.ok ? r.json() : [])),
       ]);
-      setFavs(favorites);
+      setRows(completed as Row[]);
       setProfile(p as any);
-      const map: Record<string, string> = {};
-      (allDrafts || []).forEach((d: any) => {
-        if (d.text && d.text.trim()) map[d.prompt_id] = d.text;
-      });
-      setDrafts(map);
-      // pre-select every favorite that already has a written poem
-      setSelected(new Set(favorites.filter((f) => map[f.id]).map((f) => f.id)));
+      // pre-select all finished poems
+      setSelected(new Set((completed as Row[]).slice(0, 20).map((r) => r.draft.prompt_id)));
     } catch {
       // noop
     } finally {
@@ -82,18 +84,21 @@ export default function ChapbookScreen() {
   };
 
   const buildCards = (): CardData[] => {
-    return favs
-      .filter((f) => selected.has(f.id))
-      .map((f) => ({
-        persona: f.persona,
-        scenario: f.scenario,
-        category: f.category,
-        categoryLabel: CATEGORY_LABELS[f.category],
-        poem: drafts[f.id] || "",
-        handle: profile.handle,
-        commissionUrl: profile.commission_url,
-        watermarkEnabled: profile.watermark_enabled,
-      }));
+    return rows
+      .filter((r) => selected.has(r.draft.prompt_id))
+      .map((r) => {
+        const p = r.prompt || r.draft.prompt_snapshot;
+        return {
+          persona: p?.persona,
+          scenario: p?.scenario,
+          category: p?.category,
+          categoryLabel: p ? CATEGORY_LABELS[p.category] : "A Request",
+          poem: r.draft.text || "",
+          handle: profile.handle,
+          commissionUrl: profile.commission_url,
+          watermarkEnabled: profile.watermark_enabled,
+        };
+      });
   };
 
   const handleGeneratePdf = async () => {
@@ -134,9 +139,7 @@ export default function ChapbookScreen() {
 
   const handleOrder = undefined; // removed: print-on-demand was dropped
 
-  const count = selected.size;
-
-  return (
+  const count = selected.size;  return (
     <SafeAreaView style={styles.root} edges={["top"]}>
       <View style={styles.topBar}>
         <TouchableOpacity
@@ -171,39 +174,40 @@ export default function ChapbookScreen() {
         <View style={styles.counter}>
           <Ionicons name="book-outline" size={14} color={COLORS.inkSoft} />
           <Text style={styles.counterText}>
-            {count} selected · {Object.keys(drafts).length} poems written
+            {selected.size} selected · {rows.length} finished poem{rows.length === 1 ? "" : "s"}
           </Text>
         </View>
 
         {loading ? (
           <ActivityIndicator color={COLORS.red} style={{ marginTop: 20 }} />
-        ) : favs.length === 0 ? (
+        ) : rows.length === 0 ? (
           <Text style={styles.empty} testID="chapbook-empty">
-            You haven't saved any favorites yet. Tap a heart on a prompt to add it here.
+            You haven't finished any poems yet. Tap MARK AS FINISHED on a draft and it will appear here.
           </Text>
         ) : (
-          favs.map((f) => {
-            const has = !!drafts[f.id];
-            const on = selected.has(f.id);
+          rows.map((r) => {
+            const p = r.prompt || r.draft.prompt_snapshot;
+            const on = selected.has(r.draft.prompt_id);
             return (
               <TouchableOpacity
-                key={f.id}
-                onPress={() => toggle(f.id)}
+                key={r.draft.prompt_id}
+                onPress={() => toggle(r.draft.prompt_id)}
                 style={[styles.row, on && styles.rowActive]}
-                testID={`chapbook-row-${f.id}`}
+                testID={`chapbook-row-${r.draft.prompt_id}`}
                 activeOpacity={0.7}
               >
                 <View style={[styles.check, on && styles.checkOn]}>
                   {on && <Ionicons name="checkmark" size={14} color={COLORS.paperSurface} />}
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.rowPersona}>{f.persona}</Text>
+                  <Text style={styles.rowPersona}>
+                    {p?.persona || "A request"}
+                  </Text>
                   <Text style={styles.rowScenario} numberOfLines={2}>
-                    {f.scenario}
+                    {r.draft.text}
                   </Text>
                   <Text style={styles.rowMeta}>
-                    {CATEGORY_LABELS[f.category]}
-                    {has ? " · written" : " · unwritten"}
+                    {p ? CATEGORY_LABELS[p.category] : ""} · {r.draft.word_count} words
                   </Text>
                 </View>
               </TouchableOpacity>
