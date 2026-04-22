@@ -1,14 +1,17 @@
-from fastapi import FastAPI, APIRouter
+from fastapi import FastAPI, APIRouter, HTTPException
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import logging
+import random
+import uuid
 from pathlib import Path
 from pydantic import BaseModel, Field
-from typing import List
-import uuid
-from datetime import datetime
+from typing import List, Optional, Literal
+from datetime import datetime, timezone
+
+from emergentintegrations.llm.chat import LlmChat, UserMessage
 
 
 ROOT_DIR = Path(__file__).parent
@@ -19,40 +22,239 @@ mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
-# Create the main app without a prefix
-app = FastAPI()
+EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY')
 
-# Create a router with the /api prefix
+app = FastAPI()
 api_router = APIRouter(prefix="/api")
 
+Category = Literal["romantic", "grief", "whimsical", "milestone", "oddly_specific"]
+ALL_CATEGORIES = ["romantic", "grief", "whimsical", "milestone", "oddly_specific"]
 
-# Define Models
-class StatusCheck(BaseModel):
+
+# ------------------------- Models -------------------------
+
+class Prompt(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    persona: str
+    scenario: str
+    category: Category
+    source: Literal["curated", "ai"] = "curated"
+    created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
 
-# Add your routes to the router instead of directly to app
+class GenerateRequest(BaseModel):
+    category: Optional[str] = None  # one of ALL_CATEGORIES or "all"
+
+
+class SaveFavoriteRequest(BaseModel):
+    prompt: Prompt
+
+
+# ------------------------- Curated library -------------------------
+
+CURATED: List[dict] = [
+    # Romantic
+    {"persona": "Marcus, 34", "category": "romantic", "scenario": "My wife and I are celebrating our 10th anniversary next week. We met at a laundromat on a rainy Tuesday, and she was reading 'The Little Prince.' Could you write something about rain, fresh linens, and quiet beginnings?"},
+    {"persona": "Priya, 28", "category": "romantic", "scenario": "I'm proposing to my girlfriend on Saturday. She's a marine biologist obsessed with bioluminescence. Can you write a poem about glowing things in dark places?"},
+    {"persona": "Theo, 41", "category": "romantic", "scenario": "My husband still slow-dances with me in the kitchen, 17 years later, usually to whatever's on the radio. Write something about unfinished songs, please?"},
+    {"persona": "Jamie, 23", "category": "romantic", "scenario": "I have a first date on Friday. It's someone I've liked for three years. I'd like a little poem about hope you can fold into a pocket."},
+    {"persona": "Elena, 52", "category": "romantic", "scenario": "My partner of 20 years is finally learning to read English. Could you write a poem simple enough for her to read aloud to me on Sunday morning?"},
+    {"persona": "Devon, 37", "category": "romantic", "scenario": "My boyfriend works night shifts at a hospital. I leave him little notes on the fridge. Could you write one about coffee pots and the blue hour?"},
+    {"persona": "Ines, 29", "category": "romantic", "scenario": "I want to tell my best friend I've loved her for six years. Something that sounds more like a breeze than a confession, please."},
+    {"persona": "Ollie, 45", "category": "romantic", "scenario": "My wife is recovering from surgery. I want her to feel beautiful. Write about scars as punctuation, if that makes sense?"},
+
+    # Grief / memorial
+    {"persona": "Sam, 31", "category": "grief", "scenario": "My grandfather passed last month. He was a lighthouse keeper in Maine for 40 years. Could you write something about the patience of light?"},
+    {"persona": "Rosa, 58", "category": "grief", "scenario": "We lost our rescue dog, Biscuit, on Tuesday. He only had three legs but ran like he had five. Write something warm for us?"},
+    {"persona": "Akio, 39", "category": "grief", "scenario": "My mother died in May. She was a seamstress and kept buttons in an old tin. I still can't open it. Could you write about things we keep closed?"},
+    {"persona": "Lena, 27", "category": "grief", "scenario": "My sister would have turned 30 this week. She loved citrus perfume and arguing with me. Something bittersweet, please."},
+    {"persona": "Harold, 71", "category": "grief", "scenario": "My wife Margaret passed in February after 49 years of marriage. She hummed while gardening. Could you write me something I can leave at her bench?"},
+    {"persona": "Nia, 34", "category": "grief", "scenario": "My best friend died too young. She wanted to sail around the world. Could you write a poem that sounds like wind in rigging?"},
+    {"persona": "Tobias, 46", "category": "grief", "scenario": "We miscarried our second child last autumn. We named her Wren. Could you write something soft about names we almost said?"},
+    {"persona": "Clara, 63", "category": "grief", "scenario": "My father had dementia for six years. He forgot our names but never forgot the words to 'Moon River.' Write about that, please?"},
+
+    # Whimsical / funny
+    {"persona": "Brady, 19", "category": "whimsical", "scenario": "My roommate's cat, Senator Fluffington, has been staring at the microwave for exactly 14 minutes. Write a poem honoring his vigilance?"},
+    {"persona": "Max, 33", "category": "whimsical", "scenario": "My sourdough starter turns seven this week. His name is Clint Yeastwood. Please write a birthday ode fit for a fermented legend."},
+    {"persona": "Yuki, 26", "category": "whimsical", "scenario": "I just named my new houseplant 'The Honorable Judge Pothos.' Write a poem welcoming him to the bench."},
+    {"persona": "Freddie, 38", "category": "whimsical", "scenario": "My rubber duck survived a 40-minute ride in the dishwasher. Could you write something heroic about him?"},
+    {"persona": "Cassie, 24", "category": "whimsical", "scenario": "I just discovered my grandmother was a roller derby champion in 1968 under the name 'Mildred Malice.' Please immortalize her."},
+    {"persona": "Ravi, 42", "category": "whimsical", "scenario": "My car has been making a sound I can only describe as 'a duck with opinions.' Write a poem from the car's perspective?"},
+    {"persona": "Georgia, 30", "category": "whimsical", "scenario": "I won a pie-eating contest at the county fair. Blueberry division. Please grant me the verse I deserve."},
+
+    # Milestones
+    {"persona": "Maria, 48", "category": "milestone", "scenario": "My daughter graduates from medical school on Friday. She's wanted this since she was six and made a stethoscope out of string. Write something I can slip into her card?"},
+    {"persona": "Dana, 36", "category": "milestone", "scenario": "Our son took his first steps yesterday. Straight into the dog. Could you write something about beginnings that tumble?"},
+    {"persona": "Abel, 29", "category": "milestone", "scenario": "I just got my U.S. citizenship this morning after eight years. I'm from Eritrea. Could you write something about two homes?"},
+    {"persona": "Willa, 55", "category": "milestone", "scenario": "My wife is retiring after 32 years of teaching first grade. She's taught 700 kids to read. Please write something worthy of that."},
+    {"persona": "Jordan, 27", "category": "milestone", "scenario": "I've been sober for one year today. Could you write a poem about ordinary Tuesdays?"},
+    {"persona": "Omar, 44", "category": "milestone", "scenario": "My dad is turning 80. He worked on boat engines his whole life. Could you write something that sounds like a tide coming in?"},
+    {"persona": "Hattie, 68", "category": "milestone", "scenario": "I just finished my first marathon. I'm 68. Could you write me a finisher's poem that doesn't rhyme 'run' with 'fun'?"},
+    {"persona": "Leo, 21", "category": "milestone", "scenario": "My twin sister and I are leaving for different colleges next week. Could you write something we can each keep half of?"},
+
+    # Oddly specific
+    {"persona": "Bernadette, 57", "category": "oddly_specific", "scenario": "I've been the town's volunteer clock-winder for 22 years. The courthouse clock is named 'Old Hortense.' Could you write a poem from her perspective?"},
+    {"persona": "Gus, 40", "category": "oddly_specific", "scenario": "I drive a Zamboni at a minor league hockey arena in Saskatchewan. Could you write something about the dignity of smooth ice?"},
+    {"persona": "Pilar, 33", "category": "oddly_specific", "scenario": "I collect other people's discarded grocery lists from parking lots. I have 1,200. Write something about strangers' handwriting?"},
+    {"persona": "Declan, 26", "category": "oddly_specific", "scenario": "I'm a cheesemonger and I'm genuinely in love with a particular wheel of aged gouda. Please write a sonnet. (Seriously.)"},
+    {"persona": "Saoirse, 31", "category": "oddly_specific", "scenario": "I'm a night janitor at a planetarium. Could you write something from the perspective of the mop at 3am?"},
+    {"persona": "Benny, 52", "category": "oddly_specific", "scenario": "I'm a professional mermaid at a tourist attraction in Florida. I've been one since 1994. Could you write a poem about holding your breath for tips?"},
+    {"persona": "Margot, 61", "category": "oddly_specific", "scenario": "I'm a cemetery tour guide. My favorite resident is an 1890s piano teacher named Eliza. Could you write Eliza a postcard from the present?"},
+    {"persona": "Vincent, 35", "category": "oddly_specific", "scenario": "I have kept a log of every stranger's umbrella I've seen get inverted by wind since 2019. I have 88 entries. Please honor them."},
+    {"persona": "Iris, 44", "category": "oddly_specific", "scenario": "I'm a fortune cookie writer. I've written 14,000 fortunes. Could you write a poem that could fit inside one?"},
+    {"persona": "Rafa, 39", "category": "oddly_specific", "scenario": "I own a tiny lighthouse-shaped mailbox I bought at a flea market in 1998. It has survived three moves. Write something about small loyal things?"},
+]
+
+
+# ------------------------- AI generation -------------------------
+
+async def generate_ai_prompt(category: Optional[str] = None) -> dict:
+    """Generate a fresh prompt scenario using Claude Sonnet 4.5."""
+    chosen = category if category and category in ALL_CATEGORIES else random.choice(ALL_CATEGORIES)
+
+    category_descriptions = {
+        "romantic": "a romantic request — for a partner, proposal, anniversary, or quiet love",
+        "grief": "a grief or memorial request — for someone who has died, including pets or miscarriages; handle with warmth and tenderness",
+        "whimsical": "a whimsical or funny request — silly scenarios, pets with dignified titles, absurd small victories",
+        "milestone": "a life milestone — graduation, new citizenship, retirement, sobriety anniversary, first steps, birthdays",
+        "oddly_specific": "an oddly specific, charmingly weird request — niche jobs, strange hobbies, peculiar objects",
+    }
+
+    system_message = (
+        "You are a random stranger approaching a typewriter poet at their street-side desk. "
+        "The poet's sign reads: 'What can I write for you about?'\n\n"
+        "You must write a short, authentic-feeling REQUEST for a custom poem. The user is the poet. "
+        "Do NOT write the poem itself — only the request.\n\n"
+        "Guidelines:\n"
+        "- Sound like a real human — warm, specific, a little vulnerable or funny\n"
+        "- Include ONE concrete sensory detail (a song, a smell, an object, a name)\n"
+        "- Keep it to 2-4 sentences\n"
+        "- Never meta-comment; never mention AI; never write the poem\n"
+        "- Vary personas: age, gender, background, profession\n\n"
+        "Return ONLY valid minified JSON with exactly these keys: "
+        '{"persona":"First name, age","scenario":"the request in 2-4 sentences"}'
+    )
+
+    chat = LlmChat(
+        api_key=EMERGENT_LLM_KEY,
+        session_id=f"poets-muse-{uuid.uuid4()}",
+        system_message=system_message,
+    ).with_model("anthropic", "claude-sonnet-4-5-20250929")
+
+    user_msg = UserMessage(
+        text=f"Give me a fresh {category_descriptions[chosen]} request. Make it feel unlike anything common. Return only JSON."
+    )
+
+    try:
+        response = await chat.send_message(user_msg)
+        text = response.strip()
+        # strip markdown fences if any
+        if text.startswith("```"):
+            text = text.strip("`")
+            if text.startswith("json"):
+                text = text[4:]
+            text = text.strip()
+        import json as _json
+        data = _json.loads(text)
+        persona = str(data.get("persona", "A stranger")).strip()
+        scenario = str(data.get("scenario", "")).strip()
+        if not scenario:
+            raise ValueError("empty scenario")
+        return {"persona": persona, "scenario": scenario, "category": chosen, "source": "ai"}
+    except Exception as e:
+        logging.warning(f"AI generation failed, falling back to curated: {e}")
+        pool = [p for p in CURATED if p["category"] == chosen]
+        pick = random.choice(pool)
+        return {**pick, "source": "curated"}
+
+
+def pick_curated(category: Optional[str]) -> dict:
+    if category and category in ALL_CATEGORIES:
+        pool = [p for p in CURATED if p["category"] == category]
+    else:
+        pool = CURATED
+    pick = random.choice(pool)
+    return {**pick, "source": "curated"}
+
+
+# ------------------------- Routes -------------------------
+
 @api_router.get("/")
 async def root():
-    return {"message": "Hello World"}
+    return {"message": "Poet's Muse API", "prompts_in_library": len(CURATED)}
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.dict()
-    status_obj = StatusCheck(**status_dict)
-    _ = await db.status_checks.insert_one(status_obj.dict())
-    return status_obj
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    status_checks = await db.status_checks.find().to_list(1000)
-    return [StatusCheck(**status_check) for status_check in status_checks]
+@api_router.post("/prompts/generate", response_model=Prompt)
+async def generate_prompt(req: GenerateRequest):
+    category = req.category if req.category and req.category != "all" else None
 
-# Include the router in the main app
+    # Hybrid: ~50% AI, 50% curated
+    use_ai = random.random() < 0.5 and EMERGENT_LLM_KEY
+
+    if use_ai:
+        data = await generate_ai_prompt(category)
+    else:
+        data = pick_curated(category)
+
+    prompt = Prompt(**data)
+    # Save to history
+    await db.history.insert_one(prompt.model_dump())
+    return prompt
+
+
+@api_router.get("/prompts/history", response_model=List[Prompt])
+async def get_history():
+    docs = await db.history.find({}, {"_id": 0}).sort("created_at", -1).to_list(50)
+    return [Prompt(**d) for d in docs]
+
+
+@api_router.delete("/prompts/history/{prompt_id}")
+async def delete_history_item(prompt_id: str):
+    result = await db.history.delete_one({"id": prompt_id})
+    return {"deleted": result.deleted_count}
+
+
+@api_router.delete("/prompts/history")
+async def clear_history():
+    result = await db.history.delete_many({})
+    return {"deleted": result.deleted_count}
+
+
+@api_router.post("/prompts/favorites", response_model=Prompt)
+async def save_favorite(req: SaveFavoriteRequest):
+    existing = await db.favorites.find_one({"id": req.prompt.id}, {"_id": 0})
+    if existing:
+        return Prompt(**existing)
+    await db.favorites.insert_one(req.prompt.model_dump())
+    return req.prompt
+
+
+@api_router.get("/prompts/favorites", response_model=List[Prompt])
+async def get_favorites():
+    docs = await db.favorites.find({}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return [Prompt(**d) for d in docs]
+
+
+@api_router.delete("/prompts/favorites/{prompt_id}")
+async def delete_favorite(prompt_id: str):
+    result = await db.favorites.delete_one({"id": prompt_id})
+    return {"deleted": result.deleted_count}
+
+
+@api_router.get("/prompts/categories")
+async def list_categories():
+    return {
+        "categories": [
+            {"key": "all", "label": "All"},
+            {"key": "romantic", "label": "Romantic"},
+            {"key": "grief", "label": "Memorial"},
+            {"key": "whimsical", "label": "Whimsical"},
+            {"key": "milestone", "label": "Milestones"},
+            {"key": "oddly_specific", "label": "Oddly Specific"},
+        ]
+    }
+
+
 app.include_router(api_router)
 
 app.add_middleware(
@@ -63,12 +265,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Configure logging
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
 
 @app.on_event("shutdown")
 async def shutdown_db_client():

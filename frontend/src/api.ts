@@ -1,0 +1,70 @@
+import { Platform } from "react-native";
+
+export type Category = "romantic" | "grief" | "whimsical" | "milestone" | "oddly_specific";
+
+export type Prompt = {
+  id: string;
+  persona: string;
+  scenario: string;
+  category: Category;
+  source: "curated" | "ai";
+  created_at: string;
+};
+
+export const CATEGORY_LABELS: Record<Category | "all", string> = {
+  all: "All",
+  romantic: "Romantic",
+  grief: "Memorial",
+  whimsical: "Whimsical",
+  milestone: "Milestones",
+  oddly_specific: "Oddly Specific",
+};
+
+export const CATEGORIES: (Category | "all")[] = [
+  "all",
+  "romantic",
+  "grief",
+  "whimsical",
+  "milestone",
+  "oddly_specific",
+];
+
+const BASE =
+  process.env.EXPO_PUBLIC_BACKEND_URL ||
+  (Platform.OS === "web" ? "" : "http://localhost:8001");
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${BASE}/api${path}`, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers || {}),
+    },
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`HTTP ${res.status}: ${text}`);
+  }
+  return res.json();
+}
+
+export const api = {
+  generate: (category: string | null) =>
+    req<Prompt>("/prompts/generate", {
+      method: "POST",
+      body: JSON.stringify({ category: category ?? "all" }),
+    }),
+  history: () => req<Prompt[]>("/prompts/history"),
+  deleteHistory: (id: string) =>
+    req<{ deleted: number }>(`/prompts/history/${id}`, { method: "DELETE" }),
+  clearHistory: () =>
+    req<{ deleted: number }>("/prompts/history", { method: "DELETE" }),
+  favorites: () => req<Prompt[]>("/prompts/favorites"),
+  saveFavorite: (prompt: Prompt) =>
+    req<Prompt>("/prompts/favorites", {
+      method: "POST",
+      body: JSON.stringify({ prompt }),
+    }),
+  deleteFavorite: (id: string) =>
+    req<{ deleted: number }>(`/prompts/favorites/${id}`, { method: "DELETE" }),
+};
