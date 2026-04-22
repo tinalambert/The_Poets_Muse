@@ -1,6 +1,6 @@
 import { Platform } from "react-native";
 
-export type Category = "romantic" | "grief" | "whimsical" | "milestone" | "oddly_specific";
+export type Category = "romantic" | "grief" | "whimsical" | "milestone" | "oddly_specific" | "hope" | "spiritual";
 
 export type Prompt = {
   id: string;
@@ -14,7 +14,9 @@ export type Prompt = {
 export const CATEGORY_LABELS: Record<Category | "all", string> = {
   all: "All",
   romantic: "Romantic",
-  grief: "Memorial",
+  grief: "Grief",
+  hope: "Hope",
+  spiritual: "Spiritual",
   whimsical: "Whimsical",
   milestone: "Milestones",
   oddly_specific: "Oddly Specific",
@@ -24,6 +26,8 @@ export const CATEGORIES: (Category | "all")[] = [
   "all",
   "romantic",
   "grief",
+  "hope",
+  "spiritual",
   "whimsical",
   "milestone",
   "oddly_specific",

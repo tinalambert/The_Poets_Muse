@@ -28,6 +28,8 @@ export const FONTS = {
 export const CATEGORY_COLORS: Record<string, string> = {
   romantic: "#BA3228",
   grief: "#6A655F",
+  hope: "#C9A227",
+  spiritual: "#3A5A6B",
   whimsical: "#C98A2E",
   milestone: "#4A6B4E",
   oddly_specific: "#5B4A7A",

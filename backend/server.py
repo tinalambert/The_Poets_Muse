@@ -27,8 +27,8 @@ EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY')
 app = FastAPI()
 api_router = APIRouter(prefix="/api")
 
-Category = Literal["romantic", "grief", "whimsical", "milestone", "oddly_specific"]
-ALL_CATEGORIES = ["romantic", "grief", "whimsical", "milestone", "oddly_specific"]
+Category = Literal["romantic", "grief", "whimsical", "milestone", "oddly_specific", "hope", "spiritual"]
+ALL_CATEGORIES = ["romantic", "grief", "whimsical", "milestone", "oddly_specific", "hope", "spiritual"]
 
 
 # ------------------------- Models -------------------------
@@ -133,6 +133,24 @@ CURATED: List[dict] = [
     {"persona": "Vincent, 35", "category": "oddly_specific", "scenario": "I have kept a log of every stranger's umbrella I've seen get inverted by wind since 2019. I have 88 entries. Please honor them."},
     {"persona": "Iris, 44", "category": "oddly_specific", "scenario": "I'm a fortune cookie writer. I've written 14,000 fortunes. Could you write a poem that could fit inside one?"},
     {"persona": "Rafa, 39", "category": "oddly_specific", "scenario": "I own a tiny lighthouse-shaped mailbox I bought at a flea market in 1998. It has survived three moves. Write something about small loyal things?"},
+
+    # Hope
+    {"persona": "Anjali, 26", "category": "hope", "scenario": "I start chemo on Monday. My niece gave me a drawing of a sunflower and told me to 'grow down if you need to.' Could you write a poem I can tape inside my hospital gown?"},
+    {"persona": "Marcus, 47", "category": "hope", "scenario": "I'm three weeks into rebuilding my life after bankruptcy. I planted tomato seeds on the fire escape. Could you write something about stubborn green things?"},
+    {"persona": "Yuki, 22", "category": "hope", "scenario": "I came out to my parents last week. They're trying. Could you write me a poem about thawing that doesn't rush the spring?"},
+    {"persona": "Denise, 58", "category": "hope", "scenario": "My husband has been in recovery for 90 days. I want to leave him a note in his lunch tomorrow. Write me something quiet and certain?"},
+    {"persona": "Kofi, 31", "category": "hope", "scenario": "I just got my green card after six years of waiting. Could you write a poem about finally unpacking the last box?"},
+    {"persona": "Alma, 43", "category": "hope", "scenario": "My teenage daughter smiled at me yesterday for the first time in months. Could you write something about small weather changes?"},
+    {"persona": "Jude, 36", "category": "hope", "scenario": "I'm leaving a 14-year job to try being a woodworker. My dad built birdhouses. Please write something about hands that remember."},
+
+    # Spiritual
+    {"persona": "Sister Marguerite, 74", "category": "spiritual", "scenario": "I've been a nun for 52 years. I still don't have God figured out. Could you write a poem about faith as a wobbly table?"},
+    {"persona": "Ari, 34", "category": "spiritual", "scenario": "I light a yahrzeit candle for my mother every year. I like to sit with it until it goes out. Write something about keeping watch?"},
+    {"persona": "Noor, 29", "category": "spiritual", "scenario": "I prayed at sunrise in three countries this year. Could you write a poem about the same sky looking different depending on where you stand?"},
+    {"persona": "Tomas, 41", "category": "spiritual", "scenario": "I left the church I grew up in. I still miss the hymns. Could you write something tender for the part of me that still kneels?"},
+    {"persona": "Ingrid, 62", "category": "spiritual", "scenario": "I was baptized in a cold river at 14. I haven't been back. Could you write about rivers that remember us?"},
+    {"persona": "Wren, 27", "category": "spiritual", "scenario": "I started meditating after my panic attacks got bad. My teacher keeps saying 'sit with the wolf.' Could you write that into a poem?"},
+    {"persona": "Eamon, 55", "category": "spiritual", "scenario": "I take walks in the cemetery near my house and say hello to strangers' names. Could you write something about borrowed grief?"},
 ]
 
 
@@ -148,6 +166,8 @@ async def generate_ai_prompt(category: Optional[str] = None) -> dict:
         "whimsical": "a whimsical or funny request — silly scenarios, pets with dignified titles, absurd small victories",
         "milestone": "a life milestone — graduation, new citizenship, retirement, sobriety anniversary, first steps, birthdays",
         "oddly_specific": "an oddly specific, charmingly weird request — niche jobs, strange hobbies, peculiar objects",
+        "hope": "a hopeful request — recovery, new beginnings, reconciliation, small brave starts; unsentimental but warm",
+        "spiritual": "a spiritual or contemplative request — faith (any tradition or none), doubt, prayer, meditation, the sacred in ordinary moments",
     }
 
     system_message = (
@@ -279,7 +299,9 @@ async def list_categories():
         "categories": [
             {"key": "all", "label": "All"},
             {"key": "romantic", "label": "Romantic"},
-            {"key": "grief", "label": "Memorial"},
+            {"key": "grief", "label": "Grief"},
+            {"key": "hope", "label": "Hope"},
+            {"key": "spiritual", "label": "Spiritual"},
             {"key": "whimsical", "label": "Whimsical"},
             {"key": "milestone", "label": "Milestones"},
             {"key": "oddly_specific", "label": "Oddly Specific"},
