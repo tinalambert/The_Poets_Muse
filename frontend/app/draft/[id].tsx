@@ -10,6 +10,7 @@ import {
   ScrollView,
   ActivityIndicator,
   Alert,
+  Animated,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
@@ -32,6 +33,28 @@ export default function DraftScreen() {
   const [finished, setFinished] = useState(false);
   const [busyFinish, setBusyFinish] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stampOpacity = useRef(new Animated.Value(0)).current;
+  const stampScale = useRef(new Animated.Value(0.6)).current;
+  const stampRotate = useRef(new Animated.Value(0)).current;
+
+  const playFinishedStamp = () => {
+    stampOpacity.setValue(0);
+    stampScale.setValue(1.4);
+    stampRotate.setValue(0);
+    Animated.parallel([
+      Animated.sequence([
+        Animated.timing(stampOpacity, { toValue: 1, duration: 120, useNativeDriver: true }),
+        Animated.delay(600),
+        Animated.timing(stampOpacity, { toValue: 0, duration: 250, useNativeDriver: true }),
+      ]),
+      Animated.spring(stampScale, {
+        toValue: 1, friction: 5, tension: 80, useNativeDriver: true,
+      }),
+      Animated.timing(stampRotate, {
+        toValue: 1, duration: 260, useNativeDriver: true,
+      }),
+    ]).start();
+  };
 
   useEffect(() => {
     if (!id) return;
@@ -82,6 +105,7 @@ export default function DraftScreen() {
       } else {
         await api.finishDraft(id as string);
         setFinished(true);
+        playFinishedStamp();
       }
     } catch {
       Alert.alert("Couldn't update", "Try again.");
@@ -219,6 +243,31 @@ export default function DraftScreen() {
             )}
           </TouchableOpacity>
         </ScrollView>
+
+        {/* Quiet finished stamp overlay */}
+        <Animated.View
+          pointerEvents="none"
+          testID="finished-stamp"
+          style={[
+            styles.stampOverlay,
+            {
+              opacity: stampOpacity,
+              transform: [
+                { scale: stampScale },
+                {
+                  rotate: stampRotate.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: ["-18deg", "-8deg"],
+                  }),
+                },
+              ],
+            },
+          ]}
+        >
+          <Text style={styles.stampOverlayText}>FINISHED</Text>
+          <View style={styles.stampOverlayRule} />
+          <Text style={styles.stampOverlaySub}>— typed with care —</Text>
+        </Animated.View>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -345,5 +394,37 @@ const styles = StyleSheet.create({
     letterSpacing: 2,
     fontWeight: "700",
     textTransform: "uppercase",
+  },
+  stampOverlay: {
+    position: "absolute",
+    top: "40%",
+    alignSelf: "center",
+    borderWidth: 4,
+    borderColor: COLORS.red,
+    paddingVertical: 16,
+    paddingHorizontal: 28,
+    backgroundColor: "transparent",
+    alignItems: "center",
+  },
+  stampOverlayText: {
+    fontFamily: FONTS.mono,
+    fontSize: 40,
+    letterSpacing: 6,
+    fontWeight: "900",
+    color: COLORS.red,
+  },
+  stampOverlayRule: {
+    width: "72%",
+    height: 2,
+    backgroundColor: COLORS.red,
+    marginVertical: 6,
+    opacity: 0.7,
+  },
+  stampOverlaySub: {
+    fontFamily: FONTS.mono,
+    fontSize: 10,
+    letterSpacing: 3,
+    color: COLORS.red,
+    fontWeight: "700",
   },
 });

@@ -1,0 +1,39 @@
+{
+  "summary": "Iteration 10 (Chapbook DOCX + Portfolio ZIP + Completed mood filter + quiet FINISHED stamp animation) passes end-to-end. Backend: 8/8 pytest green (test_iteration10.py) — POST /api/chapbook/docx with empty prompt_ids falls back to all finished (200, application/vnd.openxmlformats-officedocument.wordprocessingml.document, PK magic, 'word/document.xml' inside zip, >10KB), with invalid-only ids + empty finished returns 400 'No finished poems to compile', named prompt_ids produces correctly-named .docx attachment. GET /api/portfolio/zip returns 200 application/zip, filename matches poets-muse-portfolio-YYYYMMDD.zip, zip contains README.txt + one .txt per finished poem with '— — —' separator and 'From:' header, returns 404 when zero finished. Frontend (mobile 390x844): Completed tab shows new horizontal mood filter row with all 8 testIDs (completed-filter-all/romantic/grief/hope/spiritual/whimsical/milestone/oddly_specific), counts render ('All · 2', 'Hope · 1'), tapping Hope filters list from 2→1 and All restores. ZIP button (export-portfolio-btn) fires real download 'poets-muse-portfolio-20260422.zip' on web. Chapbook screen shows both chapbook-pdf-btn and chapbook-docx-btn; tapping DOCX fires POST /api/chapbook/docx XHR successfully. /draft/[id] renders finished-stamp overlay (testID verified); toggling MARK AS FINISHED → FINISHED · TAP TO UNFINISH works, unfinishing does not replay animation. Home/Muse streak (1 day · 13 written), Hope + Spiritual category chips all still functional.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/(tabs)/completed", "issues": ["Mood filter chips render WAY too tall (vertically stretched, ~200px high) because the horizontal <ScrollView> is sized flex:1 by default on RN Web and consumes remaining vertical space between the header and the FlatList. Fix: add style={{flexGrow:0, maxHeight:44}} (or similar) to the ScrollView, not just contentContainerStyle. Visible in attached screenshot — chips look like vertical bars instead of pills."]}
+    ],
+    "react_native_issues": [
+      {"component": "draft/[id].tsx stamp animation", "issue": "Console warns 'Animated: useNativeDriver is not supported because the native animated module is missing. Falling back to JS-based animation.' on web. Spec calls for ~900ms fade — works but JS-driven. Acceptable for web preview; on native iOS/Android it will use native driver. Not blocking."}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration10.py",
+    "/app/test_reports/pytest/iteration10_results.xml"
+  ],
+  "action_items": [
+    "Fix Completed-tab filter row height: add style={{flexGrow:0}} (or wrap ScrollView in a View with fixed height ~44-52px) so chips render at their natural pill height instead of stretching to fill available space.",
+    "(Optional) chapbook.tsx line 212 has 'const count = selected.size;  return (' on one line — cosmetic, reads fine."
+  ],
+  "critical_code_review_comments": [
+    "server.py /api/chapbook/docx correctly builds picks = valid-selected || all-finished; returns 400 only when both are empty — matches spec.",
+    "Portfolio ZIP correctly streams in-memory BytesIO, uses ZIP_DEFLATED, embeds README + per-poem .txt with disambiguating uuid suffix on name collision — good.",
+    "Draft save_draft still preserves finished/finished_at/prompt_snapshot on text edits (regression test green).",
+    "playFinishedStamp uses Animated.parallel with spring + timing; resets values before every play and is bound to finish action only, not unfinish — spec compliant.",
+    "completed.tsx filter ScrollView: contentContainerStyle sets gap+padding but ScrollView itself has no height constraint → visual bug (see design_issues)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration10.py (new)",
+    "/app/test_reports/iteration_10.json (new)"
+  ],
+  "success_rate": {"backend": "100% (8/8)", "frontend": "~95% (all features work; 1 chip-height design bug)"},
+  "seed_data_creation": "Generates 1 hope prompt + 1 finished draft via live API (cleaned up via DELETE). 404 test temporarily unfinishes all drafts then restores them. Safe.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "External URL https://prompt-poet-1.preview.emergentagent.com with mobile viewport 390x844. DOCX download completes as a blob via fetch; ZIP download works via <a download> on web. The stamp animation is JS-driven on web due to no RCTAnimation module — this is expected, not a bug. One visual bug remaining: horizontal filter ScrollView in completed.tsx stretches vertically because default ScrollView flex:1 — needs flexGrow:0 or wrapping View.",
+  "rca_of_issue": "Completed filter chips too tall: Root cause is <ScrollView horizontal> defaults to flex:1 on RN Web, so it grabs leftover vertical space between the header and the FlatList. Only contentContainerStyle is set (which styles the inner row) — the outer scroll container has no explicit height. Fix: add `style={{ flexGrow: 0 }}` (or `style={{ maxHeight: 48 }}`) to the ScrollView in /app/frontend/app/(tabs)/completed.tsx."
+}

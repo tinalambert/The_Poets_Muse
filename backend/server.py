@@ -1,15 +1,23 @@
 from fastapi import FastAPI, APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
+import io
+import zipfile
 import logging
 import random
+import re
 import uuid
 from pathlib import Path
 from pydantic import BaseModel, Field
 from typing import List, Optional, Literal
 from datetime import datetime, timezone, date, timedelta
+
+from docx import Document
+from docx.shared import Pt, RGBColor, Inches
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 
 from emergentintegrations.llm.chat import LlmChat, UserMessage
 
@@ -436,6 +444,179 @@ async def list_completed():
         snap = d.get("prompt_snapshot") or await _prompt_snapshot(d["prompt_id"])
         out.append({"draft": Draft(**d).model_dump(), "prompt": snap})
     return out
+
+
+# ------------------------- Chapbook DOCX + Portfolio ZIP -------------------------
+
+class ChapbookDocxRequest(BaseModel):
+    title: str = "Letters from Strangers"
+    prompt_ids: List[str] = Field(default_factory=list)
+
+
+def _safe_filename(s: str) -> str:
+    s = re.sub(r"[^A-Za-z0-9_\- ]+", "", s).strip().replace(" ", "-")
+    return s[:60] or "untitled"
+
+
+async def _profile_doc() -> dict:
+    doc = await db.profile.find_one({"_id": "me"}, {"_id": 0}) or {
+        "handle": "", "commission_url": "", "watermark_enabled": False,
+    }
+    return doc
+
+
+@api_router.post("/chapbook/docx")
+async def chapbook_docx(req: ChapbookDocxRequest):
+    # Gather finished drafts matching the requested prompt_ids (preserve selection order).
+    finished = await db.drafts.find({"finished": True}, {"_id": 0}).to_list(500)
+    index = {d["prompt_id"]: d for d in finished}
+    picks = [index[pid] for pid in req.prompt_ids if pid in index] or finished
+    if not picks:
+        raise HTTPException(status_code=400, detail="No finished poems to compile")
+
+    profile = await _profile_doc()
+    wm_on = bool(profile.get("watermark_enabled"))
+    handle = profile.get("handle", "")
+    url = profile.get("commission_url", "")
+    watermark = " · ".join(x for x in [f"@{handle}" if handle else "", url] if x) if wm_on else ""
+
+    doc = Document()
+    # Use built-in Normal style so the doc opens cleanly in Word / Pages / Google Docs.
+    style = doc.styles["Normal"]
+    style.font.name = "Courier New"
+    style.font.size = Pt(11)
+
+    # Cover
+    cover_kicker = doc.add_paragraph()
+    cover_kicker.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    r = cover_kicker.add_run("— A CHAPBOOK —")
+    r.font.size = Pt(10); r.bold = True
+    r.font.color.rgb = RGBColor(0x6A, 0x65, 0x5F)
+
+    for _ in range(6):
+        doc.add_paragraph()
+
+    title_p = doc.add_paragraph()
+    title_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    tr = title_p.add_run(req.title)
+    tr.font.size = Pt(28); tr.bold = True
+    tr.font.name = "Georgia"
+
+    author_p = doc.add_paragraph()
+    author_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    ar = author_p.add_run(f"by @{handle}" if handle else "by anonymous")
+    ar.font.size = Pt(13)
+
+    if watermark:
+        wm_p = doc.add_paragraph()
+        wm_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        wr = wm_p.add_run(f"commissioned by {watermark}")
+        wr.font.size = Pt(10)
+        wr.font.color.rgb = RGBColor(0xBA, 0x32, 0x28)
+        wr.bold = True
+
+    doc.add_page_break()
+
+    for i, d in enumerate(picks, start=1):
+        snap = d.get("prompt_snapshot") or await _prompt_snapshot(d["prompt_id"]) or {}
+
+        kicker = doc.add_paragraph()
+        kr = kicker.add_run(
+            f"— { (snap.get('category') or 'a request').upper() } · {str(i).zfill(2)} —"
+        )
+        kr.font.size = Pt(9); kr.bold = True
+        kr.font.color.rgb = RGBColor(0x6A, 0x65, 0x5F)
+
+        if snap.get("persona"):
+            p = doc.add_paragraph()
+            pr = p.add_run(f"From: {snap['persona']}")
+            pr.bold = True; pr.font.size = Pt(11)
+
+        if snap.get("scenario"):
+            doc.add_paragraph(snap["scenario"])
+
+        # separator
+        sep = doc.add_paragraph("— — —")
+        sep.alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+        poem = doc.add_paragraph()
+        pr = poem.add_run(d.get("text", ""))
+        pr.font.size = Pt(12)
+
+        footer = doc.add_paragraph()
+        footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        fr = footer.add_run(f"{req.title}  ·  {str(i).zfill(2)}")
+        fr.font.size = Pt(8); fr.font.color.rgb = RGBColor(0x9A, 0x95, 0x8D)
+
+        if i != len(picks):
+            doc.add_page_break()
+
+    buf = io.BytesIO()
+    doc.save(buf)
+    buf.seek(0)
+    filename = _safe_filename(req.title) + ".docx"
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@api_router.get("/portfolio/zip")
+async def portfolio_zip():
+    finished = await db.drafts.find({"finished": True}, {"_id": 0}).sort("finished_at", -1).to_list(500)
+    if not finished:
+        raise HTTPException(status_code=404, detail="No finished poems yet")
+    profile = await _profile_doc()
+    handle = profile.get("handle", "")
+
+    buf = io.BytesIO()
+    readme_lines = [
+        "POET'S MUSE — Portfolio Export",
+        f"Exported: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}",
+        f"Poet: @{handle}" if handle else "Poet: anonymous",
+        f"Total finished poems: {len(finished)}",
+        "",
+        "Each .txt file below contains one finished poem along with the original stranger's request.",
+        "",
+    ]
+
+    with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+        used = set()
+        for i, d in enumerate(finished, start=1):
+            snap = d.get("prompt_snapshot") or await _prompt_snapshot(d["prompt_id"]) or {}
+            finished_at = (d.get("finished_at") or "")[:10]  # YYYY-MM-DD
+            persona_slug = _safe_filename(snap.get("persona", "poem"))
+            base = f"{finished_at or 'undated'}_{str(i).zfill(3)}_{persona_slug}"
+            name = f"{base}.txt"
+            while name in used:
+                name = f"{base}_{uuid.uuid4().hex[:4]}.txt"
+            used.add(name)
+
+            body_parts = [
+                f"— { (snap.get('category') or 'a request').upper() } —",
+                f"Finished: {d.get('finished_at') or ''}",
+                "",
+                f"From: {snap.get('persona', '')}",
+                "",
+                snap.get("scenario", ""),
+                "",
+                "— — —",
+                "",
+                d.get("text", ""),
+            ]
+            zf.writestr(name, "\n".join(body_parts))
+            readme_lines.append(f"{i:3d}. {name}  —  {snap.get('persona','')}")
+
+        zf.writestr("README.txt", "\n".join(readme_lines))
+
+    buf.seek(0)
+    filename = f"poets-muse-portfolio-{datetime.now(timezone.utc).strftime('%Y%m%d')}.zip"
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @api_router.delete("/drafts/{prompt_id}")

@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   View,
   Text,
@@ -6,11 +6,23 @@ import {
   FlatList,
   TouchableOpacity,
   RefreshControl,
+  ScrollView,
+  Platform,
+  Alert,
+  ActivityIndicator,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
-import { api, CATEGORY_LABELS, type Prompt } from "../../src/api";
+import * as Sharing from "expo-sharing";
+import * as FileSystem from "expo-file-system";
+import {
+  api,
+  CATEGORIES,
+  CATEGORY_LABELS,
+  type Category,
+  type Prompt,
+} from "../../src/api";
 import { COLORS, FONTS, CATEGORY_COLORS } from "../../src/theme";
 
 type Row = {
@@ -24,10 +36,14 @@ type Row = {
   prompt: Prompt | null;
 };
 
+const BASE = process.env.EXPO_PUBLIC_BACKEND_URL || "";
+
 export default function CompletedScreen() {
   const router = useRouter();
   const [rows, setRows] = useState<Row[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const [filter, setFilter] = useState<Category | "all">("all");
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -48,6 +64,24 @@ export default function CompletedScreen() {
     setRefreshing(false);
   };
 
+  const filtered = useMemo(() => {
+    if (filter === "all") return rows;
+    return rows.filter((r) => {
+      const p = r.prompt || r.draft.prompt_snapshot;
+      return p?.category === filter;
+    });
+  }, [rows, filter]);
+
+  const countsByCategory = useMemo(() => {
+    const m: Record<string, number> = {};
+    rows.forEach((r) => {
+      const p = r.prompt || r.draft.prompt_snapshot;
+      if (!p) return;
+      m[p.category] = (m[p.category] || 0) + 1;
+    });
+    return m;
+  }, [rows]);
+
   const openDraft = (r: Row) => {
     const p = r.prompt || r.draft.prompt_snapshot;
     router.push({
@@ -61,35 +95,111 @@ export default function CompletedScreen() {
     });
   };
 
+  const handleExportZip = async () => {
+    if (rows.length === 0) {
+      Alert.alert("Nothing to export", "Finish a poem first.");
+      return;
+    }
+    setBusy(true);
+    try {
+      if (Platform.OS === "web") {
+        const a = (globalThis as any).document.createElement("a");
+        a.href = `${BASE}/api/portfolio/zip`;
+        a.download = "poets-muse-portfolio.zip";
+        a.click();
+      } else {
+        const target =
+          (FileSystem as any).cacheDirectory + "poets-muse-portfolio.zip";
+        const { uri } = await FileSystem.downloadAsync(
+          `${BASE}/api/portfolio/zip`,
+          target
+        );
+        if (await Sharing.isAvailableAsync()) {
+          await Sharing.shareAsync(uri, {
+            mimeType: "application/zip",
+            dialogTitle: "Export portfolio",
+          });
+        } else {
+          Alert.alert("Zip saved", `Saved to: ${uri}`);
+        }
+      }
+    } catch (e: any) {
+      Alert.alert("Couldn't export", e?.message ?? "Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const fmtDate = (iso: string | null) => {
     if (!iso) return "";
     try {
-      const d = new Date(iso);
-      return d.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
-    } catch {
-      return "";
-    }
+      return new Date(iso).toLocaleDateString([], {
+        month: "short", day: "numeric", year: "numeric",
+      });
+    } catch { return ""; }
   };
 
   return (
     <SafeAreaView style={styles.root} edges={["top"]}>
       <View style={styles.header}>
-        <View>
+        <View style={{ flex: 1 }}>
           <Text style={styles.kicker}>— PORTFOLIO —</Text>
           <Text style={styles.title}>Completed</Text>
         </View>
-        <TouchableOpacity
-          onPress={() => router.push("/chapbook")}
-          style={styles.chapBtn}
-          testID="open-chapbook-btn"
-        >
-          <Ionicons name="book-outline" size={16} color={COLORS.paperSurface} />
-          <Text style={styles.chapText}>CHAPBOOK</Text>
-        </TouchableOpacity>
+        <View style={styles.headerBtns}>
+          <TouchableOpacity
+            onPress={handleExportZip}
+            style={[styles.btn, styles.btnGhost]}
+            disabled={busy}
+            testID="export-portfolio-btn"
+          >
+            {busy ? (
+              <ActivityIndicator size="small" color={COLORS.ink} />
+            ) : (
+              <>
+                <Ionicons name="archive-outline" size={14} color={COLORS.ink} />
+                <Text style={styles.btnGhostText}>ZIP</Text>
+              </>
+            )}
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => router.push("/chapbook")}
+            style={[styles.btn, styles.btnSolid]}
+            testID="open-chapbook-btn"
+          >
+            <Ionicons name="book-outline" size={14} color={COLORS.paperSurface} />
+            <Text style={styles.btnSolidText}>CHAPBOOK</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
+      {/* Mood filter */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.filterRow}
+        testID="completed-filter-scroll"
+      >
+        {CATEGORIES.map((c) => {
+          const active = filter === c;
+          const count = c === "all" ? rows.length : (countsByCategory[c] || 0);
+          return (
+            <TouchableOpacity
+              key={c}
+              onPress={() => setFilter(c)}
+              style={[styles.chip, active && styles.chipActive]}
+              testID={`completed-filter-${c}`}
+            >
+              <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                {CATEGORY_LABELS[c]} {count > 0 ? `· ${count}` : ""}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
+
       <FlatList
-        data={rows}
+        data={filtered}
         keyExtractor={(r) => r.draft.prompt_id}
         contentContainerStyle={styles.list}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
@@ -116,9 +226,7 @@ export default function CompletedScreen() {
                   </View>
                 ) : null}
               </View>
-              {p ? (
-                <Text style={styles.cardPersona}>From: {p.persona}</Text>
-              ) : null}
+              {p ? <Text style={styles.cardPersona}>From: {p.persona}</Text> : null}
               <View style={styles.perforation} />
               <Text style={styles.cardPoem} numberOfLines={6}>
                 {item.draft.text}
@@ -129,9 +237,13 @@ export default function CompletedScreen() {
         ListEmptyComponent={
           <View style={styles.empty} testID="completed-empty">
             <Ionicons name="checkmark-done-outline" size={56} color={COLORS.inkFaint} />
-            <Text style={styles.emptyTitle}>Nothing finished yet.</Text>
+            <Text style={styles.emptyTitle}>
+              {rows.length === 0 ? "Nothing finished yet." : "Nothing in this mood yet."}
+            </Text>
             <Text style={styles.emptyBody}>
-              When a poem feels done, tap MARK AS FINISHED on its draft and it'll land here.
+              {rows.length === 0
+                ? "When a poem feels done, tap MARK AS FINISHED on its draft and it'll land here."
+                : "Try a different mood filter."}
             </Text>
           </View>
         }
@@ -147,19 +259,27 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1, borderBottomColor: COLORS.border,
     flexDirection: "row", justifyContent: "space-between", alignItems: "flex-end",
   },
+  headerBtns: { flexDirection: "row", gap: 8 },
   kicker: { fontFamily: FONTS.mono, fontSize: 11, color: COLORS.inkSoft, letterSpacing: 3, marginBottom: 4 },
   title: { fontFamily: FONTS.serif, fontSize: 28, color: COLORS.ink, fontWeight: "700" },
-  chapBtn: {
+  btn: {
     flexDirection: "row", alignItems: "center", gap: 6,
-    backgroundColor: COLORS.ink, paddingHorizontal: 12, paddingVertical: 8,
+    paddingHorizontal: 10, paddingVertical: 8,
   },
-  chapText: {
-    fontFamily: FONTS.mono, fontSize: 11, color: COLORS.paperSurface, letterSpacing: 2, fontWeight: "700",
+  btnSolid: { backgroundColor: COLORS.ink },
+  btnSolidText: { fontFamily: FONTS.mono, fontSize: 10, color: COLORS.paperSurface, letterSpacing: 1.8, fontWeight: "700" },
+  btnGhost: { borderWidth: 1, borderColor: COLORS.ink, backgroundColor: "transparent" },
+  btnGhostText: { fontFamily: FONTS.mono, fontSize: 10, color: COLORS.ink, letterSpacing: 1.8, fontWeight: "700" },
+  filterRow: { gap: 8, paddingHorizontal: 20, paddingTop: 10, paddingBottom: 6 },
+  chip: {
+    borderWidth: 1, borderColor: COLORS.ink, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16,
   },
+  chipActive: { backgroundColor: COLORS.ink },
+  chipText: { fontFamily: FONTS.mono, fontSize: 11, color: COLORS.ink, letterSpacing: 1 },
+  chipTextActive: { color: COLORS.paperSurface },
   list: { padding: 20, paddingBottom: 40 },
   card: {
-    backgroundColor: COLORS.paperSurface, borderWidth: 1, borderColor: COLORS.border,
-    padding: 18,
+    backgroundColor: COLORS.paperSurface, borderWidth: 1, borderColor: COLORS.border, padding: 18,
   },
   cardTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: 8 },
   cardDate: { fontFamily: FONTS.mono, fontSize: 10, color: COLORS.inkSoft, letterSpacing: 1.5, textTransform: "uppercase" },

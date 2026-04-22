@@ -15,6 +15,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter, useFocusEffect } from "expo-router";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
+import * as FileSystem from "expo-file-system";
 import { api, CATEGORY_LABELS, type Prompt } from "../src/api";
 import { COLORS, FONTS } from "../src/theme";
 import { chapbookHtml, type CardData } from "../src/cardHtml";
@@ -41,7 +42,7 @@ export default function ChapbookScreen() {
   }>({ handle: "", commission_url: "", watermark_enabled: false });
   const [title, setTitle] = useState("Letters from Strangers");
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState<"pdf" | null>(null);
+  const [busy, setBusy] = useState<"pdf" | "docx" | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -132,6 +133,75 @@ export default function ChapbookScreen() {
       }
     } catch (e: any) {
       Alert.alert("Couldn't make PDF", e?.message ?? "Try again.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleGenerateDocx = async () => {
+    const picks = rows.filter((r) => selected.has(r.draft.prompt_id));
+    if (picks.length === 0) {
+      Alert.alert("Pick some poems", "Select at least one finished poem.");
+      return;
+    }
+    try {
+      setBusy("docx");
+      const BASE = process.env.EXPO_PUBLIC_BACKEND_URL || "";
+      const body = JSON.stringify({
+        title: title.trim() || "A Chapbook",
+        prompt_ids: picks.map((p) => p.draft.prompt_id),
+      });
+      if (Platform.OS === "web") {
+        const res = await fetch(`${BASE}/api/chapbook/docx`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body,
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        const url = (globalThis as any).URL.createObjectURL(blob);
+        const a = (globalThis as any).document.createElement("a");
+        a.href = url;
+        a.download = `${(title.trim() || "chapbook").replace(/\s+/g, "-")}.docx`;
+        a.click();
+        (globalThis as any).URL.revokeObjectURL(url);
+      } else {
+        const target =
+          (FileSystem as any).cacheDirectory +
+          `${(title.trim() || "chapbook").replace(/\s+/g, "-")}.docx`;
+        const { uri } = await FileSystem.uploadAsync(
+          `${BASE}/api/chapbook/docx`,
+          target,
+          {} as any
+        ).catch(async () => {
+          // Fallback: fetch then write
+          const res = await fetch(`${BASE}/api/chapbook/docx`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body,
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const b = await res.arrayBuffer();
+          const b64 = btoa(
+            new Uint8Array(b).reduce((s, c) => s + String.fromCharCode(c), "")
+          );
+          await FileSystem.writeAsStringAsync(target, b64, {
+            encoding: (FileSystem as any).EncodingType.Base64,
+          });
+          return { uri: target };
+        });
+        if (await Sharing.isAvailableAsync()) {
+          await Sharing.shareAsync(uri, {
+            mimeType:
+              "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            dialogTitle: "Share chapbook DOCX",
+          });
+        } else {
+          Alert.alert("DOCX ready", `Saved to: ${uri}`);
+        }
+      }
+    } catch (e: any) {
+      Alert.alert("Couldn't make DOCX", e?.message ?? "Try again.");
     } finally {
       setBusy(null);
     }
@@ -231,6 +301,24 @@ export default function ChapbookScreen() {
           )}
         </TouchableOpacity>
 
+        <TouchableOpacity
+          style={[styles.actionBtn, styles.docxBtn]}
+          onPress={handleGenerateDocx}
+          disabled={busy !== null}
+          testID="chapbook-docx-btn"
+        >
+          {busy === "docx" ? (
+            <ActivityIndicator color={COLORS.ink} />
+          ) : (
+            <>
+              <Ionicons name="document-outline" size={18} color={COLORS.ink} />
+              <Text style={[styles.actionText, { color: COLORS.ink }]}>
+                DOWNLOAD AS WORD (.DOCX)
+              </Text>
+            </>
+          )}
+        </TouchableOpacity>
+
         <Text style={styles.footnote}>
           * an A5 PDF, one cover + one page per poem *
         </Text>
@@ -292,6 +380,7 @@ const styles = StyleSheet.create({
     flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8,
   },
   pdfBtn: { backgroundColor: COLORS.ink },
+  docxBtn: { backgroundColor: "transparent", borderWidth: 1, borderColor: COLORS.ink, marginTop: 10 },
   actionText: {
     fontFamily: FONTS.mono, fontSize: 13, color: COLORS.paperSurface, letterSpacing: 2, fontWeight: "700",
   },
