@@ -157,7 +157,7 @@ export default function ChapbookScreen() {
       <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
         <Text style={styles.title}>Compile a Chapbook</Text>
         <Text style={styles.subtitle}>
-          Select up to 20 poems from your favorites (those with a written draft are ticked by default).
+          Compile up to 20 of your finished poems into an A5 chapbook. Newest first, pre-selected.
         </Text>
 
         <Text style={styles.inputLabel}>Title</Text>
