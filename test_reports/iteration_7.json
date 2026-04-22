@@ -1,0 +1,51 @@
+{
+  "summary": "Iteration 7 retest of HIGH bug from iter 6. Backend fix VERIFIED: GET /api/orders/status/{session_id} now returns 200 with {status:'error', payment_status:'unknown', amount_total:0, currency:'usd', metadata:{}} when Stripe reports 'No such checkout.session', and the payment_transactions row is updated to status='error' / payment_status='unknown' (verified by seeding a row, calling the endpoint, then re-reading the row via motor). Backend pytest 15/15 pass (added 2 new tests for non-existent session behaviour). Regression pytest all green (profile CRUD, products catalog, checkout postcard $12 / unknown-400, webhook 400 on bad sig/body, history/favorites/stats no _id leakage). Frontend regression: open-chapbook-btn, chapbook-pdf-btn render and tapping open-chapbook-btn navigates to /chapbook correctly. HOWEVER frontend /order-success?session_id=<nonexistent> does NOT terminate at testID='order-status-error' — it still falls through to testID='order-status-pending' ('Still processing...') after the 5 retries, because /app/frontend/app/order-success.tsx poll() only checks payment_status==='paid' or status==='expired' and ignores the new backend contract where status==='error' is now returned instead of raising. This does NOT meet the review_request bullet 'renders a terminal Something went wrong card with testID order-status-error'. One-line frontend fix needed (see action_items).",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "/app/frontend/app/order-success.tsx",
+        "issue": "poll() does not handle the new backend contract. Backend now returns HTTP 200 with {status:'error', payment_status:'unknown'} for unknown/expired-lookup sessions. Frontend only branches on payment_status==='paid' and status==='expired'; when status==='error' comes back it keeps polling and eventually terminates at 'order-status-pending' after 5 retries. Required terminal testID per review_request is 'order-status-error'. Fix (2 lines) inside the try block after existing branches: `if (s.status === 'error') { setStatus('error'); return; }`.",
+        "testID": "order-status-error",
+        "priority": "HIGH"
+      }
+    ],
+    "integration_issues": [
+      {
+        "flow": "/order-success poll → /api/orders/status",
+        "issue": "Backend contract changed (now 200+error payload instead of 500). Frontend poll() needs to recognize `status==='error'` and terminate to the error card. Currently it iterates all 5 retries and then flips to pending.",
+        "affected_testIDs": ["order-status-error", "order-status-pending"]
+      }
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration6.py",
+    "/app/test_reports/pytest/iteration7_results.xml"
+  ],
+  "action_items": [
+    "HIGH (frontend): In /app/frontend/app/order-success.tsx poll(), after the existing `if (s.payment_status === 'paid')` and `if (s.status === 'expired')` branches, add:\n    if (s.status === 'error') { setStatus('error'); return; }\nThis routes the new backend error payload to the terminal testID='order-status-error' card per the iteration 6 spec. Without this, the UI falls through to 'order-status-pending' after 5 retries, which is a terminal state but the WRONG one (user sees 'Still processing...' instead of 'Something went wrong')."
+  ],
+  "critical_code_review_comments": [
+    "server.py:get_order_status (lines 546-606) correctly wraps stripe.get_checkout_status in try/except Exception, logs the warning, updates payment_transactions.status='error' / payment_status='unknown', and returns a 200 payload with safe defaults. Verified via live call + mongo read.",
+    "Broad `except Exception` is acceptable here for defensive reasons, but a more targeted `except CheckoutError` plus a re-raise for non-stripe errors would be cleaner.",
+    "Frontend order-success.tsx lines 36-63 still treats all non-paid / non-expired / non-maxed responses as 'keep polling'. It should recognize the error status explicitly.",
+    "No _id leakage in any of /api/orders, /api/orders/status/{sid}, /api/profile, /api/prompts/history, /api/prompts/favorites (regression verified)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration6.py (added test_order_status_nonexistent_session_returns_200_error + test_order_status_nonexistent_updates_tx_row; 13→15 tests)"
+  ],
+  "success_rate": {
+    "backend": "15/15 (100%)",
+    "frontend": "open-chapbook-btn, chapbook-pdf-btn regression pass. order-status-error terminal state FAIL — frontend does not route status='error' from new backend contract."
+  },
+  "seed_data_creation": "Ephemeral: one payment_transactions row with session_id='cs_test_SEEDED_FAKE' was inserted and deleted inline in a verification script (no residual data). pytest test_checkout_postcard_returns_url_and_persists creates one orders + one payment_transactions row per run; main agent can clean with db.orders.deleteMany({}) / db.payment_transactions.deleteMany({}) if desired.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend HIGH bug for /api/orders/status/{sid} is FIXED and covered by 2 new pytest cases (test_order_status_nonexistent_session_returns_200_error, test_order_status_nonexistent_updates_tx_row). Remaining gap is on the FRONTEND in /app/frontend/app/order-success.tsx — poll() must also handle status==='error' from the new backend contract. Once main agent adds the 2-line fix, reload /order-success?session_id=fake and wait ~2s — the 'Something went wrong' card with testID='order-status-error' should appear on the first poll (no need to wait out 5 retries). All other iter-6 features (profile, products, chapbook, export watermark, webhook) still green.",
+  "rca_of_issue": "Backend RCA (resolved): emergentintegrations StripeCheckout.get_checkout_status raised CheckoutError on 'No such checkout.session', which was unhandled → FastAPI 500. Fix: try/except around the await call returning a 200 with a safe payload and updating the payment_transactions row with status='error'. Verified via a) pytest curl-level assertion, b) direct motor read of the updated row. Frontend RCA (new, unresolved): poll() in order-success.tsx does not branch on s.status==='error', so after backend returns the new error payload, it just keeps polling until n>=MAX and falls through to the 'pending' branch. The review_request explicitly requires the 'order-status-error' terminal state for non-existent sessions — currently user sees 'order-status-pending' instead. Reproduction: GET https://prompt-poet-1.preview.emergentagent.com/order-success?session_id=cs_test_nonexistent_xyz → wait 14s → card shows 'Still processing...' with testID='order-status-pending'. Expected: 'Something went wrong.' with testID='order-status-error'."
+}

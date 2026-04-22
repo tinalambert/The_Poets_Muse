@@ -552,7 +552,21 @@ async def get_order_status(session_id: str, http_request: Request):
     webhook_url = f"{host_url}/api/webhook/stripe"
     stripe = StripeCheckout(api_key=STRIPE_API_KEY, webhook_url=webhook_url)
 
-    status: CheckoutStatusResponse = await stripe.get_checkout_status(session_id)
+    try:
+        status: CheckoutStatusResponse = await stripe.get_checkout_status(session_id)
+    except Exception as e:
+        logger.warning(f"get_checkout_status failed for {session_id}: {e}")
+        await db.payment_transactions.update_one(
+            {"session_id": session_id},
+            {"$set": {"status": "error", "payment_status": "unknown"}},
+        )
+        return {
+            "status": "error",
+            "payment_status": "unknown",
+            "amount_total": 0,
+            "currency": "usd",
+            "metadata": {},
+        }
 
     tx = await db.payment_transactions.find_one({"session_id": session_id})
     already_processed = tx and tx.get("status") == "complete"

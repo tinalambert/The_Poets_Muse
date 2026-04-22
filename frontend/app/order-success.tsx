@@ -112,7 +112,16 @@ export default function OrderSuccess() {
         )}
 
         {(status === "pending" || status === "expired" || status === "error") && (
-          <View style={styles.card}>
+          <View
+            style={styles.card}
+            testID={
+              status === "pending"
+                ? "order-status-pending"
+                : status === "expired"
+                ? "order-status-expired"
+                : "order-status-error"
+            }
+          >
             <Text style={styles.body2}>
               {status === "pending"
                 ? "Payment is still processing. Check your email for confirmation."
