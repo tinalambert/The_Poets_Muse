@@ -85,4 +85,42 @@ export const api = {
       last_activity_date: string | null;
       poems_written: number;
     }>("/stats"),
+  profile: () =>
+    req<{ handle: string; commission_url: string; watermark_enabled: boolean }>(
+      "/profile"
+    ),
+  updateProfile: (p: {
+    handle?: string;
+    commission_url?: string;
+    watermark_enabled?: boolean;
+  }) =>
+    req<{ handle: string; commission_url: string; watermark_enabled: boolean }>(
+      "/profile",
+      { method: "PUT", body: JSON.stringify(p) }
+    ),
+  products: () =>
+    req<{
+      products: { id: string; label: string; amount: number; currency: string }[];
+    }>("/products"),
+  checkout: (body: {
+    product_id: string;
+    origin_url: string;
+    prompt_ids?: string[];
+    note?: string;
+  }) =>
+    req<{
+      url: string;
+      session_id: string;
+      amount: number;
+      currency: string;
+      product: { id: string; label: string; amount: number; currency: string };
+    }>("/orders/checkout", { method: "POST", body: JSON.stringify(body) }),
+  orderStatus: (sessionId: string) =>
+    req<{
+      status: string;
+      payment_status: string;
+      amount_total: number;
+      currency: string;
+      metadata: Record<string, string>;
+    }>(`/orders/status/${sessionId}`),
 };

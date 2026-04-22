@@ -1,0 +1,71 @@
+{
+  "summary": "Iteration 6 (Stripe + profile + chapbook + PDF + watermark) tested end-to-end. Backend: 12/13 pytest pass. Frontend: All new testIDs (profile-handle-input/url-input/watermark-switch/save-btn, open-chapbook-btn, chapbook-title-input/row-<id>/pdf-btn/order-btn, export-pdf-btn, export-order-btn, export-watermark, order-status-checking, order-status-paid) render. Watermark line renders red ('COMMISSIONED BY @POETONE · HTTPS://POETONE.EXAMPLE.COM') on export card ONLY when profile.watermark_enabled=true AND handle+url are set. Export→POST /api/orders/checkout verified. Chapbook→POST /api/orders/checkout verified. Response payload returns Stripe session url + session_id + amount:12.0 or 38.0 + product. payment_transactions and orders rows persist with status=initiated/pending and no _id leakage. Fixed a crash-on-load in favorites.tsx (missing TouchableOpacity import from react-native) that was blocking the open-chapbook-btn tap — that was a red-screen 'TouchableOpacity is not defined' error. Profile PUT persists partial updates correctly and strips leading @ + truncates handle to 40 chars. Webhook with empty body or bad signature returns 400 (does not crash).",
+  "backend_issues": {
+    "critical": [
+      {
+        "endpoint": "GET /api/orders/status/{session_id}",
+        "issue": "Returns 500 Internal Server Error when Stripe reports 'No such checkout.session' (reproduced with BOTH a session created seconds earlier AND with a dummy session_id). Backend stack trace: emergentintegrations.payments.stripe.checkout.CheckoutError: Failed to retrieve session status: No such checkout.session: cs_test_... The endpoint should catch CheckoutError and return a sane payload (e.g. {status:'error', payment_status:'unknown'}) so the /order-success poller and the payment_transactions DB row can update without the whole endpoint crashing. Requirement said 'does not crash and that the payment_transactions row is updated with the latest status.' — today it crashes and the tx row is NOT updated on error. This also bubbles to /order-success which flips to 'Something went wrong' (error state) immediately on the very first poll because the XHR 500s, so the user never sees the checking-attempts UX at all.",
+        "priority": "HIGH"
+      }
+    ],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "/app/frontend/app/(tabs)/favorites.tsx",
+        "issue": "FIXED during this iteration. Was crashing the whole Favorites tab with a red-screen 'ReferenceError: TouchableOpacity is not defined' at line 60 because TouchableOpacity was used for the CHAPBOOK header button but was missing from the `import { ... } from 'react-native'` line. Added to imports; Favorites now renders and open-chapbook-btn works.",
+        "testID": "open-chapbook-btn",
+        "priority": "FIXED"
+      },
+      {
+        "component": "/app/frontend/app/order-success.tsx",
+        "issue": "Only order-status-checking and order-status-paid have testIDs. The requirement explicitly names order-status-pending / order-status-expired / order-status-error as terminal states after max-5 attempts, but those testIDs are NOT set on the pending/expired/error <View> at lines 114-124. Add testID='order-status-pending' / 'order-status-expired' / 'order-status-error' on the respective branches so automation can assert terminal state.",
+        "testID": "order-status-pending|expired|error",
+        "priority": "MEDIUM"
+      }
+    ],
+    "integration_issues": [
+      {
+        "flow": "order-success poll → /api/orders/status",
+        "issue": "Because GET /api/orders/status/{sid} 500s on unknown/unresolved Stripe sessions, /order-success jumps from checking to error on the very first attempt (the catch in poll() in order-success.tsx line 60 immediately setStatus('error')). Fix is in backend (wrap stripe.get_checkout_status in try/except), not frontend.",
+        "affected_testIDs": ["order-status-checking", "order-status-error"]
+      }
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration6.py",
+    "/app/test_reports/pytest/iteration6_results.xml"
+  ],
+  "action_items": [
+    "HIGH: Wrap `await stripe.get_checkout_status(session_id)` in server.py:get_order_status in try/except CheckoutError. On error, still return a 200 with {status:'error', payment_status:'unknown', amount_total:0, currency:'usd', metadata:{}} and update payment_transactions.status='error' so the endpoint 'does not crash and the tx row is updated with the latest status' per spec.",
+    "MEDIUM: Add testID='order-status-pending' / 'order-status-expired' / 'order-status-error' onto the three terminal <View style={styles.card}> branches in /app/frontend/app/order-success.tsx so the max-attempts terminal state is addressable by automation.",
+    "NIT: package.json has expo-print@55.0.13 but the installed expo warns 'expected version: ~15.0.8'. Functionally works on web (clicking export-pdf-btn does not throw), but run `npx expo install expo-print` to align versions."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 650 lines — at the soft threshold. Consider splitting Stripe/orders routes into a separate module in a future iteration.",
+    "server.py get_order_status (line 546-592) has no error handling around stripe.get_checkout_status — any Stripe 4xx (including expired or non-existent session) bubbles up as a 500 and the subsequent payment_transactions.update_one never runs. Move the stripe call into try/except so the DB still gets the latest known status.",
+    "server.py create_checkout correctly rejects unknown product (400), seeds payment_transactions (status='initiated'), and seeds orders (status='pending') — no _id leakage verified via /api/orders.",
+    "profile PUT correctly strips leading @ and truncates to 40 chars, commission_url truncated to 120 chars, partial update preserves other fields (all three pytest cases pass).",
+    "PRODUCTS catalog is server-authoritative (amount never trusted from client) — good pattern.",
+    "fulfill_order_mock is clearly labeled 'MOCKED' in the docstring, logs with '[MOCKED fulfillment]', and order-success screen shows a 'fulfillment is currently MOCKED' note — per spec.",
+    "cardHtml.ts generates poem HTML for expo-print; watermark string format 'COMMISSIONED BY @<handle> · <url>' is rendered in red on the export preview card when profile.watermark_enabled && handle && commission_url, confirmed visually.",
+    "Frontend /chapbook page correctly filters favorites that have drafts with text (writtenIds Set), default-checks them, shows 'X selected · Y poems written' counter, empty state when no favs, and ORDER CHAPBOOK button triggers POST /api/orders/checkout with product_id='chapbook'.",
+    "Favorites header CHAPBOOK button used TouchableOpacity without importing it — caused red screen until this iteration fixed it."
+  ],
+  "updated_files": [
+    "/app/frontend/app/(tabs)/favorites.tsx (added TouchableOpacity to react-native imports)",
+    "/app/backend/tests/test_iteration6.py (new pytest file, 13 tests)"
+  ],
+  "success_rate": {
+    "backend": "12/13 (92%) — only /api/orders/status/{sid} fails (500 on unknown Stripe session)",
+    "frontend": "100% of the new testIDs render and fire correct XHRs after the TouchableOpacity import fix"
+  },
+  "seed_data_creation": "Profile doc inserted with handle='poetone', commission_url='https://poetone.example.com', watermark_enabled=true. A few postcard orders were created in orders + payment_transactions via the checkout test and via UI clicks on export-order-btn / chapbook-order-btn. Main agent can delete these test rows with: db.orders.deleteMany({}), db.payment_transactions.deleteMany({}) if desired.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend /api/orders/status/{sid} still 500s on non-existent/unresolved sessions — main agent needs to add try/except around stripe.get_checkout_status. Once that's fixed, re-run the pytest; it should hit 13/13. For the order-success page to show correct terminal state in automation, main agent should also add testID='order-status-pending/expired/error'. All other features (profile CRUD, products, chapbook UI, export PDF btn, export ORDER btn, watermark on/off toggle, favorites→chapbook navigation) are verified working on https://prompt-poet-1.preview.emergentagent.com at mobile viewport 390x844. Stripe is in TEST mode via emergent proxy (STRIPE_API_KEY=sk_test_emergent).",
+  "rca_of_issue": "Root cause of Favorites red-screen: /app/frontend/app/(tabs)/favorites.tsx line 60 uses <TouchableOpacity> for the CHAPBOOK header button, but TouchableOpacity was not in the destructured import from 'react-native' at lines 2-10. Fix: added TouchableOpacity to the import list. After sudo supervisorctl restart expo, Favorites renders cleanly and open-chapbook-btn navigates to /chapbook. Root cause of /api/orders/status 500: emergentintegrations StripeCheckout.get_checkout_status raises CheckoutError when the underlying emergent-stripe proxy returns 'No such checkout.session' (seen even for sessions created seconds earlier — likely a proxy/account mismatch between create_checkout_session and get_checkout_status). The endpoint does not catch this exception so FastAPI maps it to 500 and the DB update below never runs. Fix: wrap the stripe call in try/except CheckoutError and return a sane fallback payload while still updating payment_transactions with status='error'."
+}

@@ -16,8 +16,11 @@ import { Ionicons } from "@expo/vector-icons";
 import ViewShot, { captureRef } from "react-native-view-shot";
 import * as Sharing from "expo-sharing";
 import * as MediaLibrary from "expo-media-library";
+import * as Print from "expo-print";
+import * as WebBrowser from "expo-web-browser";
 import { CATEGORY_LABELS, api } from "../../src/api";
 import { COLORS, FONTS, CATEGORY_COLORS } from "../../src/theme";
+import { singleCardHtml } from "../../src/cardHtml";
 
 type Format = "portrait" | "square";
 
@@ -35,14 +38,21 @@ export default function ExportScreen() {
   const shotRef = useRef<ViewShot | null>(null);
   const [poem, setPoem] = useState("");
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState<"share" | "save" | null>(null);
+  const [busy, setBusy] = useState<"share" | "save" | "pdf" | "order" | null>(null);
   const [format, setFormat] = useState<Format>("portrait");
+  const [profile, setProfile] = useState<{
+    handle: string;
+    commission_url: string;
+    watermark_enabled: boolean;
+  }>({ handle: "", commission_url: "", watermark_enabled: false });
 
   useEffect(() => {
     if (!id) return;
-    api
-      .getDraft(id)
-      .then((d) => setPoem(d.text || ""))
+    Promise.all([api.getDraft(id as string), api.profile().catch(() => null)])
+      .then(([d, p]) => {
+        setPoem(d.text || "");
+        if (p) setProfile(p);
+      })
       .catch(() => {})
       .finally(() => setLoading(false));
   }, [id]);
@@ -112,6 +122,70 @@ export default function ExportScreen() {
       Alert.alert("Saved", "Your typewriter card is in your photo library.");
     } catch (e: any) {
       Alert.alert("Couldn't save", e?.message ?? "Try again.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handlePdf = async () => {
+    if (!poem.trim()) {
+      Alert.alert("Nothing to print", "Write a poem first.");
+      return;
+    }
+    try {
+      setBusy("pdf");
+      const html = singleCardHtml({
+        persona: persona as string,
+        scenario: scenario as string,
+        category: category as string,
+        categoryLabel: CATEGORY_LABELS[(category as any) || "all"],
+        poem,
+        handle: profile.handle,
+        commissionUrl: profile.commission_url,
+        watermarkEnabled: profile.watermark_enabled,
+      });
+      const { uri } = await Print.printToFileAsync({ html, base64: false });
+      if (Platform.OS === "web") {
+        const a = (globalThis as any).document.createElement("a");
+        a.href = uri;
+        a.download = `poets-muse-${(id as string)?.slice(0, 8) || "card"}.pdf`;
+        a.click();
+      } else if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(uri, { mimeType: "application/pdf", dialogTitle: "Share PDF" });
+      } else {
+        Alert.alert("PDF ready", `Saved to: ${uri}`);
+      }
+    } catch (e: any) {
+      Alert.alert("Couldn't make PDF", e?.message ?? "Try again.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleOrder = async () => {
+    if (!poem.trim()) {
+      Alert.alert("Write first", "You need a poem before ordering a postcard.");
+      return;
+    }
+    try {
+      setBusy("order");
+      const origin =
+        Platform.OS === "web"
+          ? (globalThis as any).location?.origin
+          : process.env.EXPO_PUBLIC_BACKEND_URL || "";
+      const res = await api.checkout({
+        product_id: "postcard",
+        origin_url: origin,
+        prompt_ids: [id as string],
+        note: (persona as string) || "",
+      });
+      if (Platform.OS === "web") {
+        (globalThis as any).location.href = res.url;
+      } else {
+        await WebBrowser.openBrowserAsync(res.url);
+      }
+    } catch (e: any) {
+      Alert.alert("Couldn't open checkout", e?.message ?? "Try again.");
     } finally {
       setBusy(null);
     }
@@ -234,6 +308,15 @@ export default function ExportScreen() {
                 <View style={styles.cardFooter}>
                   <View style={styles.footerRule} />
                   <Text style={styles.cardSign}>poet's muse · typed for you</Text>
+                  {profile.watermark_enabled &&
+                  (profile.handle || profile.commission_url) ? (
+                    <Text style={styles.watermark} testID="export-watermark">
+                      commissioned by{" "}
+                      {profile.handle ? `@${profile.handle}` : ""}
+                      {profile.handle && profile.commission_url ? " · " : ""}
+                      {profile.commission_url}
+                    </Text>
+                  ) : null}
                 </View>
               </View>
             </ViewShot>
@@ -283,7 +366,45 @@ export default function ExportScreen() {
               )}
             </TouchableOpacity>
           )}
+
+          <TouchableOpacity
+            style={[styles.actionBtn, styles.secondaryBtn]}
+            onPress={handlePdf}
+            disabled={busy !== null || loading}
+            testID="export-pdf-btn"
+          >
+            {busy === "pdf" ? (
+              <ActivityIndicator color={COLORS.ink} />
+            ) : (
+              <>
+                <Ionicons name="document-text-outline" size={18} color={COLORS.ink} />
+                <Text style={styles.secondaryText}>PDF</Text>
+              </>
+            )}
+          </TouchableOpacity>
         </View>
+
+        {/* Print-on-demand */}
+        <TouchableOpacity
+          style={styles.orderBtn}
+          onPress={handleOrder}
+          disabled={busy !== null || loading}
+          testID="export-order-btn"
+        >
+          {busy === "order" ? (
+            <ActivityIndicator color={COLORS.paperSurface} />
+          ) : (
+            <>
+              <Ionicons name="mail-outline" size={18} color={COLORS.paperSurface} />
+              <Text style={styles.orderText}>
+                ORDER PRINTED POSTCARD · $12
+              </Text>
+            </>
+          )}
+        </TouchableOpacity>
+        <Text style={styles.orderNote}>
+          Stripe Checkout · shipping collected at checkout · fulfillment MOCKED (wire Lob later)
+        </Text>
 
         <Text style={styles.footnote}>* renders at 1080 × {format === "portrait" ? 1350 : 1080} *</Text>
       </ScrollView>
@@ -416,6 +537,21 @@ const styles = StyleSheet.create({
     letterSpacing: 2.5,
     textAlign: "center",
     textTransform: "uppercase",
+  },
+  watermark: {
+    marginTop: 6, fontFamily: FONTS.mono, fontSize: 10, color: COLORS.red,
+    letterSpacing: 1.5, textAlign: "center", textTransform: "uppercase",
+  },
+  orderBtn: {
+    marginTop: 18, backgroundColor: COLORS.ink, paddingVertical: 14, paddingHorizontal: 22,
+    flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, alignSelf: "stretch",
+  },
+  orderText: {
+    fontFamily: FONTS.mono, fontSize: 13, color: COLORS.paperSurface, letterSpacing: 2, fontWeight: "700",
+  },
+  orderNote: {
+    marginTop: 8, fontFamily: FONTS.mono, fontSize: 10, color: COLORS.inkSoft,
+    textAlign: "center", letterSpacing: 1, fontStyle: "italic",
   },
   hint: {
     fontFamily: FONTS.mono,

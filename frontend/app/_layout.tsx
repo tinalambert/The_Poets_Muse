@@ -9,6 +9,8 @@ export default function RootLayout() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="draft/[id]" />
         <Stack.Screen name="export/[id]" />
+        <Stack.Screen name="chapbook" />
+        <Stack.Screen name="order-success" />
         <Stack.Screen name="settings" />
       </Stack>
       <StatusBar style="dark" />

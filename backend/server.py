@@ -1,4 +1,4 @@
-from fastapi import FastAPI, APIRouter, HTTPException
+from fastapi import FastAPI, APIRouter, HTTPException, Request
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -12,6 +12,11 @@ from typing import List, Optional, Literal
 from datetime import datetime, timezone, date, timedelta
 
 from emergentintegrations.llm.chat import LlmChat, UserMessage
+from emergentintegrations.payments.stripe.checkout import (
+    StripeCheckout,
+    CheckoutSessionRequest,
+    CheckoutStatusResponse,
+)
 
 
 ROOT_DIR = Path(__file__).parent
@@ -23,6 +28,13 @@ client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
 EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY')
+STRIPE_API_KEY = os.environ.get('STRIPE_API_KEY')
+
+# Fixed product catalog (server-side, never trust client amounts)
+PRODUCTS = {
+    "postcard": {"id": "postcard", "label": "Typewriter Postcard", "amount": 12.0, "currency": "usd"},
+    "chapbook": {"id": "chapbook", "label": "Pocket Chapbook (up to 20 poems)", "amount": 38.0, "currency": "usd"},
+}
 
 app = FastAPI()
 api_router = APIRouter(prefix="/api")
@@ -66,6 +78,38 @@ class Stats(BaseModel):
     longest_streak: int = 0
     last_activity_date: Optional[str] = None
     poems_written: int = 0
+
+
+class Profile(BaseModel):
+    handle: str = ""
+    commission_url: str = ""
+    watermark_enabled: bool = False
+
+
+class ProfilePayload(BaseModel):
+    handle: Optional[str] = None
+    commission_url: Optional[str] = None
+    watermark_enabled: Optional[bool] = None
+
+
+class CheckoutRequest(BaseModel):
+    product_id: str  # "postcard" or "chapbook"
+    origin_url: str
+    prompt_ids: List[str] = Field(default_factory=list)
+    note: Optional[str] = None  # e.g. dedication
+
+
+class Order(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    session_id: str
+    product_id: str
+    amount: float
+    currency: str
+    status: str = "pending"  # pending | paid | fulfillment_mocked | cancelled | expired
+    prompt_ids: List[str] = Field(default_factory=list)
+    shipping: Optional[dict] = None
+    fulfillment: Optional[dict] = None
+    created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
 
 # ------------------------- Curated library -------------------------
@@ -365,6 +409,221 @@ async def delete_draft(prompt_id: str):
 async def list_drafts():
     docs = await db.drafts.find({}, {"_id": 0}).sort("updated_at", -1).to_list(200)
     return [Draft(**d) for d in docs]
+
+
+# ------------------------- Profile (poet handle / watermark) -------------------------
+
+@api_router.get("/profile", response_model=Profile)
+async def get_profile():
+    doc = await db.profile.find_one({"_id": "me"}, {"_id": 0})
+    if not doc:
+        return Profile()
+    return Profile(**doc)
+
+
+@api_router.put("/profile", response_model=Profile)
+async def update_profile(payload: ProfilePayload):
+    doc = await db.profile.find_one({"_id": "me"}) or {
+        "_id": "me",
+        "handle": "",
+        "commission_url": "",
+        "watermark_enabled": False,
+    }
+    if payload.handle is not None:
+        doc["handle"] = payload.handle.strip().lstrip("@")[:40]
+    if payload.commission_url is not None:
+        doc["commission_url"] = payload.commission_url.strip()[:120]
+    if payload.watermark_enabled is not None:
+        doc["watermark_enabled"] = bool(payload.watermark_enabled)
+    await db.profile.replace_one({"_id": "me"}, doc, upsert=True)
+    return Profile(
+        handle=doc.get("handle", ""),
+        commission_url=doc.get("commission_url", ""),
+        watermark_enabled=doc.get("watermark_enabled", False),
+    )
+
+
+# ------------------------- Products & Orders (Stripe) -------------------------
+
+@api_router.get("/products")
+async def list_products():
+    return {"products": list(PRODUCTS.values())}
+
+
+@api_router.get("/orders")
+async def list_orders():
+    docs = await db.orders.find({}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return docs
+
+
+async def _fulfill_order_mock(order_doc: dict) -> dict:
+    """
+    MOCKED fulfillment. In production, replace this body with a call to your
+    print partner's API:
+
+      - Postcards: Lob (https://docs.lob.com/#tag/Postcards)
+          POST https://api.lob.com/v1/postcards with {front, back, to: address, ...}
+      - Chapbooks: Lulu xPress (https://developers.lulu.com/api-reference)
+          POST https://api.lulu.com/print-jobs/ with pod_package_id + line_items (PDF url)
+
+    Store the returned partner order ID on the order so you can later webhook
+    status updates (printed → shipped → delivered).
+    """
+    logger.info(f"[MOCKED fulfillment] would print order {order_doc.get('id')}")
+    return {
+        "partner": "MOCKED",
+        "status": "queued_for_print",
+        "note": "Wire Lob (postcards) or Lulu xPress (chapbooks) here.",
+        "queued_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@api_router.post("/orders/checkout")
+async def create_checkout(req: CheckoutRequest):
+    if not STRIPE_API_KEY:
+        raise HTTPException(status_code=500, detail="Stripe not configured")
+    if req.product_id not in PRODUCTS:
+        raise HTTPException(status_code=400, detail="Unknown product")
+
+    product = PRODUCTS[req.product_id]
+    host_url = req.origin_url.rstrip("/")
+    webhook_url = f"{host_url}/api/webhook/stripe"
+    success_url = f"{host_url}/order-success?session_id={{CHECKOUT_SESSION_ID}}"
+    cancel_url = f"{host_url}/chapbook" if req.product_id == "chapbook" else f"{host_url}/"
+
+    stripe = StripeCheckout(api_key=STRIPE_API_KEY, webhook_url=webhook_url)
+    checkout_req = CheckoutSessionRequest(
+        amount=float(product["amount"]),
+        currency=product["currency"],
+        success_url=success_url,
+        cancel_url=cancel_url,
+        metadata={
+            "product_id": product["id"],
+            "prompt_ids": ",".join(req.prompt_ids[:50]),
+            "note": (req.note or "")[:200],
+        },
+    )
+    session = await stripe.create_checkout_session(checkout_req)
+
+    # Seed a payment_transactions record (mandatory per integration guideline)
+    tx = {
+        "id": str(uuid.uuid4()),
+        "session_id": session.session_id,
+        "product_id": product["id"],
+        "amount": float(product["amount"]),
+        "currency": product["currency"],
+        "status": "initiated",
+        "payment_status": "unpaid",
+        "metadata": {
+            "product_id": product["id"],
+            "prompt_ids": req.prompt_ids,
+            "note": req.note or "",
+        },
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.payment_transactions.insert_one(tx)
+
+    # Seed an order record
+    order = Order(
+        session_id=session.session_id,
+        product_id=product["id"],
+        amount=float(product["amount"]),
+        currency=product["currency"],
+        status="pending",
+        prompt_ids=req.prompt_ids,
+    )
+    await db.orders.insert_one(order.model_dump())
+
+    return {
+        "url": session.url,
+        "session_id": session.session_id,
+        "amount": product["amount"],
+        "currency": product["currency"],
+        "product": product,
+    }
+
+
+@api_router.get("/orders/status/{session_id}")
+async def get_order_status(session_id: str, http_request: Request):
+    if not STRIPE_API_KEY:
+        raise HTTPException(status_code=500, detail="Stripe not configured")
+
+    host_url = str(http_request.base_url).rstrip("/")
+    webhook_url = f"{host_url}/api/webhook/stripe"
+    stripe = StripeCheckout(api_key=STRIPE_API_KEY, webhook_url=webhook_url)
+
+    status: CheckoutStatusResponse = await stripe.get_checkout_status(session_id)
+
+    tx = await db.payment_transactions.find_one({"session_id": session_id})
+    already_processed = tx and tx.get("status") == "complete"
+
+    await db.payment_transactions.update_one(
+        {"session_id": session_id},
+        {
+            "$set": {
+                "status": "complete" if status.payment_status == "paid" else status.status,
+                "payment_status": status.payment_status,
+                "amount_total": status.amount_total,
+            }
+        },
+    )
+
+    # Only trigger fulfillment ONCE on transition to paid
+    if status.payment_status == "paid" and not already_processed:
+        order = await db.orders.find_one({"session_id": session_id})
+        if order and order.get("status") != "paid":
+            fulfillment = await _fulfill_order_mock(order)
+            await db.orders.update_one(
+                {"session_id": session_id},
+                {
+                    "$set": {
+                        "status": "paid",
+                        "fulfillment": fulfillment,
+                    }
+                },
+            )
+
+    return {
+        "status": status.status,
+        "payment_status": status.payment_status,
+        "amount_total": status.amount_total,
+        "currency": status.currency,
+        "metadata": status.metadata,
+    }
+
+
+@api_router.post("/webhook/stripe")
+async def stripe_webhook(request: Request):
+    if not STRIPE_API_KEY:
+        raise HTTPException(status_code=500, detail="Stripe not configured")
+    body = await request.body()
+    sig = request.headers.get("Stripe-Signature", "")
+    host_url = str(request.base_url).rstrip("/")
+    stripe = StripeCheckout(
+        api_key=STRIPE_API_KEY,
+        webhook_url=f"{host_url}/api/webhook/stripe",
+    )
+    try:
+        ev = await stripe.handle_webhook(body, sig)
+    except Exception as e:
+        logger.warning(f"stripe webhook parse error: {e}")
+        raise HTTPException(status_code=400, detail="bad webhook")
+
+    if ev.event_type == "checkout.session.completed" and ev.payment_status == "paid":
+        tx = await db.payment_transactions.find_one({"session_id": ev.session_id})
+        if tx and tx.get("status") != "complete":
+            await db.payment_transactions.update_one(
+                {"session_id": ev.session_id},
+                {"$set": {"status": "complete", "payment_status": "paid"}},
+            )
+            order = await db.orders.find_one({"session_id": ev.session_id})
+            if order and order.get("status") != "paid":
+                fulfillment = await _fulfill_order_mock(order)
+                await db.orders.update_one(
+                    {"session_id": ev.session_id},
+                    {"$set": {"status": "paid", "fulfillment": fulfillment}},
+                )
+    return {"received": True}
 
 
 app.include_router(api_router)

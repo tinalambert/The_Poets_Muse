@@ -7,6 +7,7 @@ import {
   RefreshControl,
   Platform,
   Alert,
+  TouchableOpacity,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -53,8 +54,18 @@ export default function FavoritesScreen() {
   return (
     <SafeAreaView style={styles.root} edges={["top"]}>
       <View style={styles.header}>
-        <Text style={styles.kicker}>— KEEPSAKES —</Text>
-        <Text style={styles.title}>Favorites</Text>
+        <View>
+          <Text style={styles.kicker}>— KEEPSAKES —</Text>
+          <Text style={styles.title}>Favorites</Text>
+        </View>
+        <TouchableOpacity
+          onPress={() => router.push("/chapbook")}
+          style={styles.chapBtn}
+          testID="open-chapbook-btn"
+        >
+          <Ionicons name="book-outline" size={16} color={COLORS.paperSurface} />
+          <Text style={styles.chapText}>CHAPBOOK</Text>
+        </TouchableOpacity>
       </View>
 
       <FlatList
@@ -105,6 +116,24 @@ const styles = StyleSheet.create({
     paddingBottom: 14,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.border,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-end",
+  },
+  chapBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: COLORS.ink,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  chapText: {
+    fontFamily: FONTS.mono,
+    fontSize: 11,
+    color: COLORS.paperSurface,
+    letterSpacing: 2,
+    fontWeight: "700",
   },
   kicker: {
     fontFamily: FONTS.mono,
