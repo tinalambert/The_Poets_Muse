@@ -21,13 +21,27 @@ export default function HistoryScreen() {
   const router = useRouter();
   const [items, setItems] = useState<Prompt[]>([]);
   const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
+  const [draftIds, setDraftIds] = useState<Set<string>>(new Set());
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const [hist, favs] = await Promise.all([api.history(), api.favorites()]);
+      const [hist, favs, drafts] = await Promise.all([
+        api.history(),
+        api.favorites(),
+        fetch(
+          `${process.env.EXPO_PUBLIC_BACKEND_URL || ""}/api/drafts`
+        ).then((r) => (r.ok ? r.json() : [])),
+      ]);
       setItems(hist);
       setSavedIds(new Set(favs.map((f) => f.id)));
+      setDraftIds(
+        new Set(
+          (drafts || [])
+            .filter((d: any) => d.text && d.text.trim())
+            .map((d: any) => d.prompt_id)
+        )
+      );
     } catch {}
   }, []);
 

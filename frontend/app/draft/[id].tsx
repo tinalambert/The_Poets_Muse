@@ -99,7 +99,7 @@ export default function DraftScreen() {
         >
           {/* Context header */}
           {(persona || scenario) && (
-            <View style={styles.contextBox}>
+            <View style={styles.contextBox} testID="draft-context">
               <Text style={styles.contextLabel}>The request</Text>
               {persona && <Text style={styles.contextPersona}>From: {persona}</Text>}
               {scenario && <Text style={styles.contextScenario}>{scenario}</Text>}
