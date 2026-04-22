@@ -1,0 +1,243 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  View,
+  Text,
+  StyleSheet,
+  TextInput,
+  TouchableOpacity,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  ActivityIndicator,
+  Alert,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { Ionicons } from "@expo/vector-icons";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import * as Clipboard from "expo-clipboard";
+import { api } from "../../src/api";
+import { COLORS, FONTS } from "../../src/theme";
+
+export default function DraftScreen() {
+  const { id, persona, scenario, category } = useLocalSearchParams<{
+    id: string;
+    persona?: string;
+    scenario?: string;
+    category?: string;
+  }>();
+  const router = useRouter();
+  const [text, setText] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [savedAt, setSavedAt] = useState<string | null>(null);
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (!id) return;
+    api
+      .getDraft(id)
+      .then((d) => setText(d.text || ""))
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, [id]);
+
+  const persistNow = useCallback(
+    async (value: string) => {
+      if (!id) return;
+      try {
+        await api.saveDraft(id, value);
+        setSavedAt(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+      } catch {}
+    },
+    [id]
+  );
+
+  const handleChange = (v: string) => {
+    setText(v);
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => persistNow(v), 800);
+  };
+
+  const handleSaveNow = async () => {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    await persistNow(text);
+  };
+
+  const handleCopy = async () => {
+    await Clipboard.setStringAsync(text);
+    if (Platform.OS === "web") Alert.alert("Copied", "Your poem is on the clipboard.");
+  };
+
+  const wc = text.trim() ? text.trim().split(/\s+/).length : 0;
+
+  return (
+    <SafeAreaView style={styles.root} edges={["top"]}>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+      >
+        <View style={styles.topBar}>
+          <TouchableOpacity
+            onPress={async () => {
+              await handleSaveNow();
+              router.back();
+            }}
+            testID="draft-back-btn"
+            style={styles.backBtn}
+          >
+            <Ionicons name="chevron-back" size={22} color={COLORS.ink} />
+            <Text style={styles.backText}>Back</Text>
+          </TouchableOpacity>
+          <Text style={styles.topKicker}>— THE DESK —</Text>
+          <TouchableOpacity onPress={handleCopy} testID="draft-copy-btn">
+            <Ionicons name="copy-outline" size={22} color={COLORS.ink} />
+          </TouchableOpacity>
+        </View>
+
+        <ScrollView
+          contentContainerStyle={styles.scroll}
+          keyboardShouldPersistTaps="handled"
+        >
+          {/* Context header */}
+          {(persona || scenario) && (
+            <View style={styles.contextBox}>
+              <Text style={styles.contextLabel}>The request</Text>
+              {persona && <Text style={styles.contextPersona}>From: {persona}</Text>}
+              {scenario && <Text style={styles.contextScenario}>{scenario}</Text>}
+            </View>
+          )}
+
+          <Text style={styles.label}>Your poem</Text>
+
+          {loading ? (
+            <ActivityIndicator color={COLORS.red} style={{ marginTop: 24 }} />
+          ) : (
+            <TextInput
+              testID="draft-textarea"
+              value={text}
+              onChangeText={handleChange}
+              multiline
+              autoFocus
+              placeholder={
+                "Begin typing.\nLeft-aligned, ragged right.\nLet the first line arrive before you second-guess it."
+              }
+              placeholderTextColor={COLORS.inkFaint}
+              style={styles.textarea}
+              textAlignVertical="top"
+            />
+          )}
+
+          <View style={styles.footerRow}>
+            <Text style={styles.meta}>
+              {wc} {wc === 1 ? "word" : "words"}
+              {savedAt ? ` · saved ${savedAt}` : " · typing…"}
+            </Text>
+            <TouchableOpacity
+              onPress={handleSaveNow}
+              style={styles.saveBtn}
+              testID="draft-save-btn"
+            >
+              <Ionicons name="save-outline" size={16} color={COLORS.paperSurface} />
+              <Text style={styles.saveBtnText}>SAVE</Text>
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: COLORS.paperBase },
+  flex: { flex: 1 },
+  topBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+  },
+  backBtn: { flexDirection: "row", alignItems: "center" },
+  backText: { fontFamily: FONTS.mono, fontSize: 14, color: COLORS.ink, marginLeft: 4 },
+  topKicker: {
+    fontFamily: FONTS.mono,
+    fontSize: 11,
+    color: COLORS.inkSoft,
+    letterSpacing: 3,
+  },
+  scroll: { padding: 20, paddingBottom: 40 },
+  contextBox: {
+    backgroundColor: COLORS.paperSurface,
+    padding: 16,
+    borderLeftWidth: 3,
+    borderLeftColor: COLORS.red,
+    marginBottom: 20,
+  },
+  contextLabel: {
+    fontFamily: FONTS.mono,
+    fontSize: 10,
+    color: COLORS.inkSoft,
+    letterSpacing: 2,
+    marginBottom: 6,
+  },
+  contextPersona: {
+    fontFamily: FONTS.mono,
+    fontSize: 13,
+    color: COLORS.ink,
+    fontWeight: "600",
+    marginBottom: 6,
+  },
+  contextScenario: {
+    fontFamily: FONTS.mono,
+    fontSize: 13,
+    color: COLORS.ink,
+    lineHeight: 20,
+  },
+  label: {
+    fontFamily: FONTS.mono,
+    fontSize: 11,
+    color: COLORS.inkSoft,
+    letterSpacing: 2.5,
+    textTransform: "uppercase",
+    marginBottom: 8,
+  },
+  textarea: {
+    minHeight: 320,
+    backgroundColor: COLORS.paperSurface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: 16,
+    fontFamily: FONTS.mono,
+    fontSize: 15,
+    lineHeight: 24,
+    color: COLORS.ink,
+  },
+  footerRow: {
+    marginTop: 14,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  meta: {
+    fontFamily: FONTS.mono,
+    fontSize: 11,
+    color: COLORS.inkSoft,
+    letterSpacing: 1,
+  },
+  saveBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: COLORS.ink,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  saveBtnText: {
+    fontFamily: FONTS.mono,
+    fontSize: 12,
+    color: COLORS.paperSurface,
+    letterSpacing: 2,
+    fontWeight: "700",
+  },
+});

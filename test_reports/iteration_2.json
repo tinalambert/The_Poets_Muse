@@ -1,0 +1,47 @@
+{
+  "summary": "Iteration 2 (streaks + drafts + settings) tested end-to-end. Backend pytest 10/10 passed covering /api/stats, /api/drafts CRUD, streak bump semantics, poems_written increment-only-on-first-write, _id exclusion, regression on favorites/history/categories. Frontend mobile-viewport Playwright flow verified: streak chip, settings nav, generate → WRITE → /draft/[id], autosave PUT firing, manual save, word count + saved HH:MM footer, back navigation, CONTINUE label + text restoration on re-entry, streak chip updates (poems_written increments 2 → 3 after new draft), settings screen has notif switch + hour-0..23 + minute-0/15/30/45 testIDs, favorites cards render fav-<id>-write-btn. One functional gap: HISTORY tab's PromptCard does NOT render the WRITE button (missing onWrite prop in history.tsx) even though the review request requires it.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "app/(tabs)/history.tsx",
+        "issue": "History PromptCard is rendered WITHOUT onWrite handler, so no history-<id>-write-btn exists. Review request explicitly states history cards must have a WRITE button that routes to /draft/<id>. Favorites correctly wires onWrite; history does not.",
+        "testID": "history-<id>-write-btn (missing)",
+        "priority": "HIGH"
+      },
+      {
+        "component": "app/draft/[id].tsx",
+        "issue": "No element with testID=draft-context wrapping persona+scenario. Persona/scenario render (from URL params) but the context box has no stable testID, making automated verification fragile.",
+        "testID": "draft-context (missing, nice-to-have)",
+        "priority": "LOW"
+      }
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Settings (web)", "issues": ["Expected warning about notifications unsupported on web is surfaced — NOT a bug per request. Console shows repeated expo-notifications 'push token changes not supported on web' warnings — cosmetic."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration2.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "In /app/frontend/app/(tabs)/history.tsx line 99 PromptCard, add onWrite prop identical to favorites.tsx: onWrite={() => router.push({ pathname: '/draft/[id]', params: { id: item.id, persona: item.persona, scenario: item.scenario, category: item.category } })}. Also pass hasDraft={draftIds.has(item.id)} by fetching /api/drafts like favorites does, so CONTINUE vs WRITE label is correct.",
+    "Optional: add testID='draft-context' on the context box View in draft/[id].tsx for stable selector.",
+    "Optional cleanup: suppress noisy expo-notifications push-token web warnings by guarding addPushTokenListener behind Platform.OS !== 'web'."
+  ],
+  "critical_code_review_comments": [
+    "server.py _bump_streak correctly handles: first activity (streak=1), consecutive-day (streak+1), same-day no-op, and gap (streak resets to 1). Validated by tests and manual observation — last_activity_date = today iso.",
+    "save_draft correctly gates poems_written increment on empty→non-empty transition; verified edits do NOT re-increment.",
+    "All stats/draft endpoints project away _id; Draft/Stats Pydantic models have no _id field so serialization is clean.",
+    "favorites.tsx onWrite wiring is present and correct; history.tsx inconsistency is a simple symmetry bug."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration2.py (new)"],
+  "success_rate": {"backend": "100% (10/10)", "frontend": "~92% (all flows work except history WRITE button)"},
+  "seed_data_creation": "Module-scoped fixture resets stats + drafts collections via pymongo using MONGO_URL/DB_NAME from backend env; tests then generate prompts and drafts deterministically.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "After main agent wires onWrite on history PromptCard, re-verify: page.goto('/history'); look for data-testid matching /^history-.+-write-btn$/; click → should route to /draft/<id>. Backend pytest suite at /app/backend/tests/test_iteration2.py is idempotent with a reset fixture, safe to re-run. Use mobile viewport 390x844. generate-btn testID is 'generate-prompt-button' (not 'generate-btn').",
+  "rca_of_issue": "BUG: history tab missing WRITE button. RCA: /app/frontend/app/(tabs)/history.tsx line 99-106 uses PromptCard without the onWrite prop. PromptCard.tsx conditionally renders the write TouchableOpacity only when onWrite is truthy (line 61: {onWrite && ...}), so the button is elided. favorites.tsx line 72 correctly passes onWrite using router.push — apply the same pattern to history.tsx. Reproduction: navigate to /history, inspect cards → only SAVE/COPY/REMOVE buttons visible, no WRITE. Mitigation: add onWrite + hasDraft (requires fetching /api/drafts to compute draftIds set like favorites does)."
+}

@@ -9,7 +9,7 @@ import uuid
 from pathlib import Path
 from pydantic import BaseModel, Field
 from typing import List, Optional, Literal
-from datetime import datetime, timezone
+from datetime import datetime, timezone, date, timedelta
 
 from emergentintegrations.llm.chat import LlmChat, UserMessage
 
@@ -48,6 +48,24 @@ class GenerateRequest(BaseModel):
 
 class SaveFavoriteRequest(BaseModel):
     prompt: Prompt
+
+
+class DraftPayload(BaseModel):
+    text: str
+
+
+class Draft(BaseModel):
+    prompt_id: str
+    text: str
+    updated_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    word_count: int = 0
+
+
+class Stats(BaseModel):
+    current_streak: int = 0
+    longest_streak: int = 0
+    last_activity_date: Optional[str] = None
+    poems_written: int = 0
 
 
 # ------------------------- Curated library -------------------------
@@ -199,6 +217,8 @@ async def generate_prompt(req: GenerateRequest):
     prompt = Prompt(**data)
     # Save to history
     await db.history.insert_one(prompt.model_dump())
+    # Bump streak (activity counts even without writing)
+    await _bump_streak(increment_poems=False)
     return prompt
 
 
@@ -253,6 +273,98 @@ async def list_categories():
             {"key": "oddly_specific", "label": "Oddly Specific"},
         ]
     }
+
+
+# ------------------------- Drafts & Stats -------------------------
+
+def _word_count(text: str) -> int:
+    return len([w for w in text.strip().split() if w])
+
+
+async def _bump_streak(increment_poems: bool = False) -> Stats:
+    today = date.today().isoformat()
+    doc = await db.stats.find_one({"_id": "global"}) or {
+        "_id": "global",
+        "current_streak": 0,
+        "longest_streak": 0,
+        "last_activity_date": None,
+        "poems_written": 0,
+    }
+    last = doc.get("last_activity_date")
+    if last != today:
+        if last:
+            prev_day = (date.today() - timedelta(days=1)).isoformat()
+            doc["current_streak"] = doc.get("current_streak", 0) + 1 if last == prev_day else 1
+        else:
+            doc["current_streak"] = 1
+        doc["longest_streak"] = max(doc.get("longest_streak", 0), doc["current_streak"])
+        doc["last_activity_date"] = today
+
+    if increment_poems:
+        doc["poems_written"] = doc.get("poems_written", 0) + 1
+
+    await db.stats.replace_one({"_id": "global"}, doc, upsert=True)
+    return Stats(
+        current_streak=doc["current_streak"],
+        longest_streak=doc["longest_streak"],
+        last_activity_date=doc["last_activity_date"],
+        poems_written=doc["poems_written"],
+    )
+
+
+@api_router.get("/stats", response_model=Stats)
+async def get_stats():
+    doc = await db.stats.find_one({"_id": "global"})
+    if not doc:
+        return Stats()
+    return Stats(
+        current_streak=doc.get("current_streak", 0),
+        longest_streak=doc.get("longest_streak", 0),
+        last_activity_date=doc.get("last_activity_date"),
+        poems_written=doc.get("poems_written", 0),
+    )
+
+
+@api_router.get("/drafts/{prompt_id}", response_model=Draft)
+async def get_draft(prompt_id: str):
+    doc = await db.drafts.find_one({"prompt_id": prompt_id}, {"_id": 0})
+    if not doc:
+        return Draft(prompt_id=prompt_id, text="", word_count=0)
+    return Draft(**doc)
+
+
+@api_router.put("/drafts/{prompt_id}", response_model=Draft)
+async def save_draft(prompt_id: str, payload: DraftPayload):
+    existing = await db.drafts.find_one({"prompt_id": prompt_id}, {"_id": 0})
+    wc = _word_count(payload.text)
+    draft = Draft(
+        prompt_id=prompt_id,
+        text=payload.text,
+        word_count=wc,
+    )
+    await db.drafts.replace_one(
+        {"prompt_id": prompt_id}, draft.model_dump(), upsert=True
+    )
+    # If the user just crossed from empty to having content, count a poem written
+    was_empty = (not existing) or (not existing.get("text", "").strip())
+    now_has = bool(payload.text.strip())
+    if was_empty and now_has:
+        await _bump_streak(increment_poems=True)
+    else:
+        await _bump_streak(increment_poems=False)
+    return draft
+
+
+@api_router.delete("/drafts/{prompt_id}")
+async def delete_draft(prompt_id: str):
+    result = await db.drafts.delete_one({"prompt_id": prompt_id})
+    return {"deleted": result.deleted_count}
+
+
+@api_router.get("/drafts")
+async def list_drafts():
+    docs = await db.drafts.find({}, {"_id": 0}).sort("updated_at", -1).to_list(200)
+    return [Draft(**d) for d in docs]
 
 
 app.include_router(api_router)

@@ -7,6 +7,8 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="draft/[id]" />
+        <Stack.Screen name="settings" />
       </Stack>
       <StatusBar style="dark" />
     </SafeAreaProvider>

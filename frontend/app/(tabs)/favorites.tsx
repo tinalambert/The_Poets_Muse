@@ -9,7 +9,7 @@ import {
   Alert,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import { api, type Prompt } from "../../src/api";
@@ -17,6 +17,7 @@ import { COLORS, FONTS } from "../../src/theme";
 import PromptCard from "../../src/PromptCard";
 
 export default function FavoritesScreen() {
+  const router = useRouter();
   const [items, setItems] = useState<Prompt[]>([]);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -68,6 +69,17 @@ export default function FavoritesScreen() {
             prompt={item}
             onShare={() => handleCopy(item)}
             onDelete={() => handleDelete(item.id)}
+            onWrite={() =>
+              router.push({
+                pathname: "/draft/[id]",
+                params: {
+                  id: item.id,
+                  persona: item.persona,
+                  scenario: item.scenario,
+                  category: item.category,
+                },
+              })
+            }
             testIDPrefix={`fav-${item.id}`}
           />
         )}

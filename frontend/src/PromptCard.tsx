@@ -10,7 +10,9 @@ type Props = {
   onSave?: () => void;
   onShare?: () => void;
   onDelete?: () => void;
+  onWrite?: () => void;
   saved?: boolean;
+  hasDraft?: boolean;
   testIDPrefix?: string;
 };
 
@@ -19,7 +21,9 @@ export default function PromptCard({
   onSave,
   onShare,
   onDelete,
+  onWrite,
   saved,
+  hasDraft,
   testIDPrefix = "prompt",
 }: Props) {
   const stampColor = CATEGORY_COLORS[prompt.category] || COLORS.red;
@@ -54,6 +58,23 @@ export default function PromptCard({
 
       {/* Actions */}
       <View style={styles.actions}>
+        {onWrite && (
+          <TouchableOpacity
+            style={[styles.actionBtn, styles.writeBtn]}
+            onPress={onWrite}
+            testID={`${testIDPrefix}-write-btn`}
+            accessibilityLabel="Write a poem for this prompt"
+          >
+            <Ionicons
+              name={hasDraft ? "create" : "create-outline"}
+              size={20}
+              color={COLORS.paperSurface}
+            />
+            <Text style={[styles.actionText, { color: COLORS.paperSurface }]}>
+              {hasDraft ? "CONTINUE" : "WRITE"}
+            </Text>
+          </TouchableOpacity>
+        )}
         {onSave && (
           <TouchableOpacity
             style={styles.actionBtn}
@@ -170,8 +191,14 @@ const styles = StyleSheet.create({
   },
   actions: {
     flexDirection: "row",
-    gap: 20,
+    gap: 16,
     flexWrap: "wrap",
+    alignItems: "center",
+  },
+  writeBtn: {
+    backgroundColor: COLORS.ink,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
   },
   actionBtn: {
     flexDirection: "row",

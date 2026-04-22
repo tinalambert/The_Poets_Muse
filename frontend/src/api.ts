@@ -67,4 +67,22 @@ export const api = {
     }),
   deleteFavorite: (id: string) =>
     req<{ deleted: number }>(`/prompts/favorites/${id}`, { method: "DELETE" }),
+  getDraft: (promptId: string) =>
+    req<{ prompt_id: string; text: string; word_count: number; updated_at?: string }>(
+      `/drafts/${promptId}`
+    ),
+  saveDraft: (promptId: string, text: string) =>
+    req<{ prompt_id: string; text: string; word_count: number; updated_at?: string }>(
+      `/drafts/${promptId}`,
+      { method: "PUT", body: JSON.stringify({ text }) }
+    ),
+  deleteDraft: (promptId: string) =>
+    req<{ deleted: number }>(`/drafts/${promptId}`, { method: "DELETE" }),
+  stats: () =>
+    req<{
+      current_streak: number;
+      longest_streak: number;
+      last_activity_date: string | null;
+      poems_written: number;
+    }>("/stats"),
 };
