@@ -177,7 +177,7 @@ export default function ExportScreen() {
         </View>
 
         {/* Preview card */}
-        <View style={styles.previewWrap}>
+        <View style={styles.previewWrap} testID="export-preview">
           {loading ? (
             <ActivityIndicator color={COLORS.red} />
           ) : (
@@ -190,7 +190,6 @@ export default function ExportScreen() {
                 height: format === "portrait" ? 1350 : 1080,
               }}
               style={{ width: cardWidth, height: cardHeight }}
-              testID="export-preview"
             >
               <View
                 style={[
