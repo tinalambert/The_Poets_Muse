@@ -1,0 +1,33 @@
+{
+  "summary": "Iteration 8 — Stripe print-on-demand removed. Backend: 12/12 pytest cases passed including all 5 removed endpoints returning 404 (products, orders/checkout, orders/status/{id}, webhook/stripe, orders) and full regression on profile, prompts (generate/history/favorites), stats, and drafts CRUD. Static code review confirms server.py has ZERO references to StripeCheckout, PRODUCTS, _fulfill_order_mock or payment_transactions, and STRIPE_API_KEY is absent from backend/.env. Frontend code review: export/[id].tsx no longer renders export-order-btn (export-pdf-btn, export-share-btn, export-watermark intact); chapbook.tsx no longer renders chapbook-order-btn (only chapbook-pdf-btn + title input remain); api.ts has no products/checkout/orderStatus methods; _layout.tsx has no order-success Stack.Screen; /app/frontend/app/order-success.tsx is deleted. Frontend UI runtime testing could NOT be performed because the Expo tunnel is down (ngrok failing with 'ngrok tunnel took too long to connect' — preview URL returns 502). This is an infrastructure issue, not a code issue.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration8.py",
+    "/app/test_reports/pytest/iteration8_results.xml"
+  ],
+  "action_items": [
+    "Infra: Expo tunnel (ngrok) is failing — 'ngrok tunnel took too long to connect'. Preview URL returns 502 for frontend. Please restart the Expo service once ngrok is reachable, or switch to a non-tunnel mode, so the Expo web preview can be reached for runtime UI validation."
+  ],
+  "critical_code_review_comments": [
+    "server.py is clean of all Stripe code — verified via grep (no StripeCheckout/PRODUCTS/_fulfill_order_mock/payment_transactions).",
+    "backend/.env no longer contains STRIPE_API_KEY.",
+    "export/[id].tsx still declares `busy` union including 'order' but handleOrder is undefined (dead union member). Minor — not a bug, just a leftover type. Consider narrowing the union to 'share' | 'save' | 'pdf'.",
+    "chapbook.tsx similarly has `const handleOrder = undefined` line which is unused and could be deleted for cleanliness.",
+    "api.ts correctly no longer exports products/checkout/orderStatus."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration8.py (new pytest file — 12 cases)"
+  ],
+  "success_rate": {"backend": "100% (12/12)", "frontend": "code-review only (runtime blocked by ngrok/Expo tunnel 502)"},
+  "seed_data_creation": "Test run created transient profile handle (TESTu*) and a draft under prompt_id TEST_* which is deleted at end of test_draft_crud; favorites/history untouched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend is fully validated for iteration 8. Removed endpoints confirmed 404, regression endpoints confirmed 200 with persistence. Frontend code review confirms buttons/route/api methods are removed, but live UI runtime could not be confirmed because the Expo ngrok tunnel is currently down in this environment — if tunnel is restored, re-run the Playwright script exercising /chapbook, /export/{id}, /settings, and /order-success (expect fallback) on a 390x844 viewport.",
+  "rca_of_issue": "No bugs in iteration-8 code. The only blocker was preview-environment ngrok tunnel failure which is out of scope for code fixes."
+}

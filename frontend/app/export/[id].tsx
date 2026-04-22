@@ -17,7 +17,6 @@ import ViewShot, { captureRef } from "react-native-view-shot";
 import * as Sharing from "expo-sharing";
 import * as MediaLibrary from "expo-media-library";
 import * as Print from "expo-print";
-import * as WebBrowser from "expo-web-browser";
 import { CATEGORY_LABELS, api } from "../../src/api";
 import { COLORS, FONTS, CATEGORY_COLORS } from "../../src/theme";
 import { singleCardHtml } from "../../src/cardHtml";
@@ -162,34 +161,7 @@ export default function ExportScreen() {
     }
   };
 
-  const handleOrder = async () => {
-    if (!poem.trim()) {
-      Alert.alert("Write first", "You need a poem before ordering a postcard.");
-      return;
-    }
-    try {
-      setBusy("order");
-      const origin =
-        Platform.OS === "web"
-          ? (globalThis as any).location?.origin
-          : process.env.EXPO_PUBLIC_BACKEND_URL || "";
-      const res = await api.checkout({
-        product_id: "postcard",
-        origin_url: origin,
-        prompt_ids: [id as string],
-        note: (persona as string) || "",
-      });
-      if (Platform.OS === "web") {
-        (globalThis as any).location.href = res.url;
-      } else {
-        await WebBrowser.openBrowserAsync(res.url);
-      }
-    } catch (e: any) {
-      Alert.alert("Couldn't open checkout", e?.message ?? "Try again.");
-    } finally {
-      setBusy(null);
-    }
-  };
+  const handleOrder = undefined; // removed: print-on-demand was dropped
 
   return (
     <SafeAreaView style={styles.root} edges={["top"]}>
@@ -384,28 +356,6 @@ export default function ExportScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* Print-on-demand */}
-        <TouchableOpacity
-          style={styles.orderBtn}
-          onPress={handleOrder}
-          disabled={busy !== null || loading}
-          testID="export-order-btn"
-        >
-          {busy === "order" ? (
-            <ActivityIndicator color={COLORS.paperSurface} />
-          ) : (
-            <>
-              <Ionicons name="mail-outline" size={18} color={COLORS.paperSurface} />
-              <Text style={styles.orderText}>
-                ORDER PRINTED POSTCARD · $12
-              </Text>
-            </>
-          )}
-        </TouchableOpacity>
-        <Text style={styles.orderNote}>
-          Stripe Checkout · shipping collected at checkout · fulfillment MOCKED (wire Lob later)
-        </Text>
-
         <Text style={styles.footnote}>* renders at 1080 × {format === "portrait" ? 1350 : 1080} *</Text>
       </ScrollView>
     </SafeAreaView>
@@ -542,17 +492,6 @@ const styles = StyleSheet.create({
     marginTop: 6, fontFamily: FONTS.mono, fontSize: 10, color: COLORS.red,
     letterSpacing: 1.5, textAlign: "center", textTransform: "uppercase",
   },
-  orderBtn: {
-    marginTop: 18, backgroundColor: COLORS.ink, paddingVertical: 14, paddingHorizontal: 22,
-    flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, alignSelf: "stretch",
-  },
-  orderText: {
-    fontFamily: FONTS.mono, fontSize: 13, color: COLORS.paperSurface, letterSpacing: 2, fontWeight: "700",
-  },
-  orderNote: {
-    marginTop: 8, fontFamily: FONTS.mono, fontSize: 10, color: COLORS.inkSoft,
-    textAlign: "center", letterSpacing: 1, fontStyle: "italic",
-  },
   hint: {
     fontFamily: FONTS.mono,
     fontSize: 12,
@@ -601,3 +540,4 @@ const styles = StyleSheet.create({
     fontStyle: "italic",
   },
 });
+

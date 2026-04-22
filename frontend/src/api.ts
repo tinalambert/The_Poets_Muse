@@ -98,29 +98,4 @@ export const api = {
       "/profile",
       { method: "PUT", body: JSON.stringify(p) }
     ),
-  products: () =>
-    req<{
-      products: { id: string; label: string; amount: number; currency: string }[];
-    }>("/products"),
-  checkout: (body: {
-    product_id: string;
-    origin_url: string;
-    prompt_ids?: string[];
-    note?: string;
-  }) =>
-    req<{
-      url: string;
-      session_id: string;
-      amount: number;
-      currency: string;
-      product: { id: string; label: string; amount: number; currency: string };
-    }>("/orders/checkout", { method: "POST", body: JSON.stringify(body) }),
-  orderStatus: (sessionId: string) =>
-    req<{
-      status: string;
-      payment_status: string;
-      amount_total: number;
-      currency: string;
-      metadata: Record<string, string>;
-    }>(`/orders/status/${sessionId}`),
 };

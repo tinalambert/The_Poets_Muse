@@ -15,7 +15,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter, useFocusEffect } from "expo-router";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
-import * as WebBrowser from "expo-web-browser";
 import { api, CATEGORY_LABELS, type Prompt } from "../src/api";
 import { COLORS, FONTS } from "../src/theme";
 import { chapbookHtml, type CardData } from "../src/cardHtml";
@@ -32,7 +31,7 @@ export default function ChapbookScreen() {
   }>({ handle: "", commission_url: "", watermark_enabled: false });
   const [title, setTitle] = useState("Letters from Strangers");
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState<"pdf" | "order" | null>(null);
+  const [busy, setBusy] = useState<"pdf" | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -133,35 +132,7 @@ export default function ChapbookScreen() {
     }
   };
 
-  const handleOrder = async () => {
-    const cards = buildCards();
-    if (cards.length === 0) {
-      Alert.alert("Pick some poems", "Select at least one poem first.");
-      return;
-    }
-    try {
-      setBusy("order");
-      const origin =
-        Platform.OS === "web"
-          ? (globalThis as any).location?.origin
-          : process.env.EXPO_PUBLIC_BACKEND_URL || "";
-      const res = await api.checkout({
-        product_id: "chapbook",
-        origin_url: origin,
-        prompt_ids: favs.filter((f) => selected.has(f.id)).map((f) => f.id),
-        note: title.trim(),
-      });
-      if (Platform.OS === "web") {
-        (globalThis as any).location.href = res.url;
-      } else {
-        await WebBrowser.openBrowserAsync(res.url);
-      }
-    } catch (e: any) {
-      Alert.alert("Couldn't open checkout", e?.message ?? "Try again.");
-    } finally {
-      setBusy(null);
-    }
-  };
+  const handleOrder = undefined; // removed: print-on-demand was dropped
 
   const count = selected.size;
 
@@ -251,29 +222,13 @@ export default function ChapbookScreen() {
           ) : (
             <>
               <Ionicons name="document-text-outline" size={18} color={COLORS.paperSurface} />
-              <Text style={styles.actionText}>GENERATE PDF</Text>
-            </>
-          )}
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.actionBtn, styles.orderBtn]}
-          onPress={handleOrder}
-          disabled={busy !== null}
-          testID="chapbook-order-btn"
-        >
-          {busy === "order" ? (
-            <ActivityIndicator color={COLORS.paperSurface} />
-          ) : (
-            <>
-              <Ionicons name="mail-outline" size={18} color={COLORS.paperSurface} />
-              <Text style={styles.actionText}>ORDER PRINTED CHAPBOOK · $38</Text>
+              <Text style={styles.actionText}>DOWNLOAD CHAPBOOK PDF</Text>
             </>
           )}
         </TouchableOpacity>
 
         <Text style={styles.footnote}>
-          * Stripe Checkout · fulfillment MOCKED (wire Lulu xPress later) *
+          * an A5 PDF, one cover + one page per poem *
         </Text>
       </ScrollView>
     </SafeAreaView>
@@ -333,7 +288,6 @@ const styles = StyleSheet.create({
     flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8,
   },
   pdfBtn: { backgroundColor: COLORS.ink },
-  orderBtn: { backgroundColor: COLORS.red },
   actionText: {
     fontFamily: FONTS.mono, fontSize: 13, color: COLORS.paperSurface, letterSpacing: 2, fontWeight: "700",
   },
