@@ -14,10 +14,10 @@ import { useRouter } from "expo-router";
 import { COLORS, FONTS } from "../src/theme";
 
 // --- Edit these four constants before shipping to the App Store ---
-const LAST_UPDATED = "November 15, 2026";
-const CONTACT_EMAIL = "hello@poetsmuse.app";
-const LEGAL_NAME = "Poet's Muse";
-const LEGAL_LOCATION = "— , —";
+const LAST_UPDATED = "April 29, 2026";
+const CONTACT_EMAIL = "info.discoveredearth@gmail.com";
+const LEGAL_NAME = "Discovered Earth";
+const LEGAL_LOCATION = "San Diego, CA, USA";
 // -----------------------------------------------------------------
 
 export default function PrivacyPolicyScreen() {
