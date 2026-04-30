@@ -237,6 +237,15 @@ export default function SettingsScreen() {
             * notifications run while the app is installed on this device *
             {Platform.OS === "web" ? "\n(preview web view does not support push)" : ""}
           </Text>
+
+          <TouchableOpacity
+            onPress={() => router.push("/privacy")}
+            style={styles.privacyLink}
+            testID="open-privacy-link"
+          >
+            <Ionicons name="shield-outline" size={14} color={COLORS.inkSoft} />
+            <Text style={styles.privacyLinkText}>Privacy Policy</Text>
+          </TouchableOpacity>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -283,4 +292,12 @@ const styles = StyleSheet.create({
   minText: { fontFamily: FONTS.mono, fontSize: 12, color: COLORS.ink },
   minTextActive: { color: COLORS.paperSurface },
   footnote: { marginTop: 22, fontFamily: FONTS.mono, fontSize: 11, color: COLORS.inkFaint, textAlign: "center", fontStyle: "italic" },
+  privacyLink: {
+    marginTop: 22, flexDirection: "row", alignItems: "center", justifyContent: "center",
+    gap: 6, paddingVertical: 10,
+  },
+  privacyLinkText: {
+    fontFamily: FONTS.mono, fontSize: 12, color: COLORS.inkSoft,
+    letterSpacing: 1.5, textDecorationLine: "underline",
+  },
 });

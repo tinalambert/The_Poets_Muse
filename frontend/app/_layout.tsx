@@ -11,6 +11,7 @@ export default function RootLayout() {
         <Stack.Screen name="export/[id]" />
         <Stack.Screen name="chapbook" />
         <Stack.Screen name="settings" />
+        <Stack.Screen name="privacy" />
       </Stack>
       <StatusBar style="dark" />
     </SafeAreaProvider>
