@@ -239,6 +239,15 @@ export default function SettingsScreen() {
           </Text>
 
           <TouchableOpacity
+            onPress={() => router.push("/support")}
+            style={styles.privacyLink}
+            testID="open-support-link"
+          >
+            <Ionicons name="help-circle-outline" size={14} color={COLORS.inkSoft} />
+            <Text style={styles.privacyLinkText}>Support & Help</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
             onPress={() => router.push("/privacy")}
             style={styles.privacyLink}
             testID="open-privacy-link"
