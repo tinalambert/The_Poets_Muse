@@ -3,6 +3,7 @@
 # IDE and editors
 .idea/
 .vscode/
+.config/
 
 # Dependencies
 node_modules/
@@ -31,7 +32,10 @@ dist/
 dist
 
 # Environment files (comprehensive coverage)
-
+.env
+.env.*
+!.env.example
+!.env.*.example
 *token.json*
 *credentials.json*
 
@@ -57,6 +61,7 @@ chainlit.md
 .chainlit
 .ipynb_checkpoints/
 .ac
+.emergent/
 
 # Deployment
 .vercel
@@ -75,6 +80,7 @@ agenthub/agents/youtube/db
 
 # Build caches
 .cache/
+.metro-cache/
 
 memory/test_credentials.md
 

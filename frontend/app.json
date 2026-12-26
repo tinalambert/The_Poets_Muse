@@ -12,7 +12,8 @@
       "supportsTablet": true,
       "infoPlist": {
         "NSPhotoLibraryAddUsageDescription": "Save your typewriter poem cards"
-      }
+      },
+      "bundleIdentifier": "app.emergent.promptpoet1fd2f76c2"
     },
     "android": {
       "adaptiveIcon": {
@@ -22,7 +23,8 @@
       "edgeToEdgeEnabled": true,
       "permissions": [
         "WRITE_EXTERNAL_STORAGE"
-      ]
+      ],
+      "package": "com.emergent.promptpoet.jlgigx"
     },
     "web": {
       "bundler": "metro",
