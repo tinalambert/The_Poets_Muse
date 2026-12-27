@@ -3,9 +3,9 @@ services:
   - type: web
     name: poets-muse-api
     runtime: python
-    # Free servers sleep after 15 idle minutes and take about a minute to wake, which is
-    # longer than the app waits. Choose a paid plan before releasing to the App Store.
-    plan: free
+    # Don't go back to the free plan: free servers sleep after 15 idle minutes and take
+    # longer to wake than the app waits.
+    plan: 0.5c-512mb
     region: oregon
     rootDir: backend
     buildCommand: pip install -r requirements.txt
