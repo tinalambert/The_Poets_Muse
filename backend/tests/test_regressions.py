@@ -354,3 +354,14 @@ def test_claim_legacy_data_script():
     finally:
         c.drop_database(DB_NAME + "_legacy")
         c.close()
+
+
+# ---------- Public pages for the App Store listing ----------
+
+@pytest.mark.parametrize("page,heading", [("privacy", "Privacy Policy"), ("support", "Support")])
+def test_public_pages(page, heading):
+    url = f"{os.environ['API_URL']}/{page}"
+    r = requests.get(url)
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
+    assert f"<h1>{heading}</h1>" in r.text
+    assert requests.head(url).status_code == 200

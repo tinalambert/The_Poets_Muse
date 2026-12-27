@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Path as PathParam, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -808,6 +808,19 @@ async def update_profile(payload: ProfilePayload, owner: Owner):
 
 
 app.include_router(api_router)
+
+
+# Public web pages for the App Store listing. Keep the wording the same as
+# frontend/app/privacy.tsx and frontend/app/support.tsx.
+@app.api_route("/privacy", methods=["GET", "HEAD"], include_in_schema=False)
+async def privacy_page():
+    return FileResponse(ROOT_DIR / "pages" / "privacy.html")
+
+
+@app.api_route("/support", methods=["GET", "HEAD"], include_in_schema=False)
+async def support_page():
+    return FileResponse(ROOT_DIR / "pages" / "support.html")
+
 
 # Phones do not use CORS. Browsers may only call the API from these sites.
 app.add_middleware(

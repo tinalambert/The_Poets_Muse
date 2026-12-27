@@ -10,6 +10,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
+import Constants from "expo-constants";
 import { COLORS, FONTS } from "../src/theme";
 import { useGoBack, useShowBack } from "../src/useGoBack";
 
@@ -130,7 +131,7 @@ export default function SupportScreen() {
           </Text>
         </Section>
 
-        <Text style={styles.version}>v 1.0.0</Text>
+        <Text style={styles.version}>v {Constants.expoConfig?.version}</Text>
         <Text style={styles.footnote}>* paper, ink, your reply *</Text>
       </ScrollView>
     </SafeAreaView>
