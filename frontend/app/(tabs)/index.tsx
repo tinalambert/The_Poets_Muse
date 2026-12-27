@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback } from "react";
+import React, { useRef, useState, useCallback } from "react";
 import {
   View,
   Text,
@@ -8,7 +8,6 @@ import {
   ActivityIndicator,
   Platform,
   Animated,
-  Alert,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
@@ -16,6 +15,7 @@ import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { useRouter, useFocusEffect } from "expo-router";
 import { api, CATEGORIES, CATEGORY_LABELS, type Category, type Prompt } from "../../src/api";
+import { errorText, notify } from "../../src/dialog";
 import { COLORS, FONTS } from "../../src/theme";
 import PromptCard from "../../src/PromptCard";
 
@@ -25,10 +25,7 @@ export default function GenerateScreen() {
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const [loading, setLoading] = useState(false);
   const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
-  const [streak, setStreak] = useState<{ current_streak: number; poems_written: number }>({
-    current_streak: 0,
-    poems_written: 0,
-  });
+  const [streak, setStreak] = useState<{ current_streak: number; poems_written: number } | null>(null);
   const [hasDraft, setHasDraft] = useState(false);
   const slide = useRef(new Animated.Value(0)).current;
 
@@ -37,7 +34,9 @@ export default function GenerateScreen() {
       const [favs, s] = await Promise.all([api.favorites(), api.stats()]);
       setSavedIds(new Set(favs.map((f) => f.id)));
       setStreak({ current_streak: s.current_streak, poems_written: s.poems_written });
-    } catch {}
+    } catch {
+      // The streak chip shows a dash until this works; generating reports its own errors.
+    }
   }, []);
 
   useFocusEffect(
@@ -48,8 +47,6 @@ export default function GenerateScreen() {
       }
     }, [refreshSidecar, prompt])
   );
-
-  useEffect(() => { refreshSidecar(); }, [refreshSidecar]);
 
   const animateIn = () => {
     slide.setValue(0);
@@ -66,8 +63,8 @@ export default function GenerateScreen() {
       setHasDraft(false);
       animateIn();
       refreshSidecar();
-    } catch {
-      Alert.alert("Hmm", "Could not fetch a prompt. Check your connection.");
+    } catch (e) {
+      notify("Couldn't fetch a prompt", errorText(e));
     } finally {
       setLoading(false);
     }
@@ -79,14 +76,14 @@ export default function GenerateScreen() {
     try {
       await api.saveFavorite(prompt);
       setSavedIds((prev) => new Set(prev).add(prompt.id));
-    } catch { Alert.alert("Hmm", "Could not save."); }
+    } catch (e) { notify("Couldn't save", errorText(e)); }
   };
 
   const handleCopy = async () => {
     if (!prompt) return;
     await Clipboard.setStringAsync(`From ${prompt.persona}:\n\n${prompt.scenario}`);
     if (Platform.OS !== "web") Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    Alert.alert("Copied", "Prompt copied to your clipboard.");
+    notify("Copied", "Prompt copied to your clipboard.");
   };
 
   const handleWrite = () => {
@@ -115,7 +112,9 @@ export default function GenerateScreen() {
           <View style={styles.streakChip} testID="streak-chip">
             <Ionicons name="flame" size={14} color={COLORS.red} />
             <Text style={styles.streakText}>
-              {streak.current_streak} day{streak.current_streak === 1 ? "" : "s"} · {streak.poems_written} written
+              {streak
+                ? `${streak.current_streak} day${streak.current_streak === 1 ? "" : "s"} · ${streak.poems_written} written`
+                : "—"}
             </Text>
           </View>
           <TouchableOpacity

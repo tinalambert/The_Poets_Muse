@@ -1,17 +1,16 @@
 """Pytest suite for Poet's Muse API."""
 import os
 import pytest
-import requests
+from conftest import new_client
 
-BASE_URL = "https://prompt-poet-1.preview.emergentagent.com"
+BASE_URL = os.environ["API_URL"]  # set by conftest.py
 API = f"{BASE_URL}/api"
+ALL_MOODS = ["romantic", "grief", "whimsical", "milestone", "oddly_specific", "hope", "spiritual"]
 
 
 @pytest.fixture(scope="module")
 def client():
-    s = requests.Session()
-    s.headers.update({"Content-Type": "application/json"})
-    return s
+    return new_client()
 
 
 # ---------- Health / library ----------
@@ -26,7 +25,7 @@ def test_categories(client):
     r = client.get(f"{API}/prompts/categories")
     assert r.status_code == 200
     keys = [c["key"] for c in r.json()["categories"]]
-    for k in ["all", "romantic", "grief", "whimsical", "milestone", "oddly_specific"]:
+    for k in ["all", *ALL_MOODS]:
         assert k in keys
 
 
@@ -35,7 +34,7 @@ def _assert_prompt_shape(p):
     for k in ["id", "persona", "scenario", "category", "source", "created_at"]:
         assert k in p, f"missing {k}"
     assert p["source"] in ("curated", "ai")
-    assert p["category"] in ["romantic", "grief", "whimsical", "milestone", "oddly_specific"]
+    assert p["category"] in ALL_MOODS
     assert "_id" not in p
 
 
@@ -45,25 +44,13 @@ def test_generate_all(client):
     _assert_prompt_shape(r.json())
 
 
-@pytest.mark.parametrize("cat", ["romantic", "grief", "whimsical", "milestone", "oddly_specific"])
+@pytest.mark.parametrize("cat", ALL_MOODS)
 def test_generate_specific_category(client, cat):
     r = client.post(f"{API}/prompts/generate", json={"category": cat})
     assert r.status_code == 200
     p = r.json()
     _assert_prompt_shape(p)
     assert p["category"] == cat
-
-
-def test_generate_ai_source_appears(client):
-    """Given ~50% AI probability, across 8 calls at least one should be AI (flaky)."""
-    sources = []
-    for _ in range(8):
-        r = client.post(f"{API}/prompts/generate", json={"category": "all"})
-        assert r.status_code == 200
-        sources.append(r.json()["source"])
-    # Don't hard-fail; record via assertion with message
-    has_ai = "ai" in sources
-    assert has_ai, f"No AI prompt in 8 tries: {sources}"
 
 
 # ---------- History ----------

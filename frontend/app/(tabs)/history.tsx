@@ -6,14 +6,14 @@ import {
   FlatList,
   TouchableOpacity,
   RefreshControl,
-  Alert,
-  Platform,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import { api, type Prompt } from "../../src/api";
+import { errorText, notify, confirm } from "../../src/dialog";
+import LoadError from "../../src/LoadError";
 import { COLORS, FONTS } from "../../src/theme";
 import PromptCard from "../../src/PromptCard";
 
@@ -23,26 +23,28 @@ export default function HistoryScreen() {
   const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
   const [draftIds, setDraftIds] = useState<Set<string>>(new Set());
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
 
   const load = useCallback(async () => {
     try {
       const [hist, favs, drafts] = await Promise.all([
         api.history(),
         api.favorites(),
-        fetch(
-          `${process.env.EXPO_PUBLIC_BACKEND_URL || ""}/api/drafts`
-        ).then((r) => (r.ok ? r.json() : [])),
+        api.drafts(),
       ]);
       setItems(hist);
       setSavedIds(new Set(favs.map((f) => f.id)));
       setDraftIds(
         new Set(
-          (drafts || [])
-            .filter((d: any) => d.text && d.text.trim())
-            .map((d: any) => d.prompt_id)
+          drafts.filter((d) => d.text.trim()).map((d) => d.prompt_id)
         )
       );
-    } catch {}
+      setError(null);
+      setLoaded(true);
+    } catch (e) {
+      setError(errorText(e));
+    }
   }, []);
 
   useFocusEffect(
@@ -61,31 +63,38 @@ export default function HistoryScreen() {
     try {
       await api.saveFavorite(p);
       setSavedIds((prev) => new Set(prev).add(p.id));
-    } catch {}
+    } catch (e) {
+      notify("Couldn't save", errorText(e));
+    }
   };
 
   const handleCopy = async (p: Prompt) => {
     await Clipboard.setStringAsync(`From ${p.persona}:\n\n${p.scenario}`);
-    if (Platform.OS === "web") Alert.alert("Copied", "Prompt copied.");
+    notify("Copied", "Prompt copied.");
   };
 
   const handleDelete = async (id: string) => {
-    await api.deleteHistory(id);
-    setItems((prev) => prev.filter((x) => x.id !== id));
+    try {
+      await api.deleteHistory(id);
+      setItems((prev) => prev.filter((x) => x.id !== id));
+    } catch (e) {
+      notify("Couldn't remove", errorText(e));
+    }
   };
 
-  const handleClear = () => {
-    Alert.alert("Clear History?", "This removes every past prompt.", [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Clear",
-        style: "destructive",
-        onPress: async () => {
-          await api.clearHistory();
-          setItems([]);
-        },
-      },
-    ]);
+  const handleClear = async () => {
+    const ok = await confirm(
+      "Clear History?",
+      "This removes every past prompt. Poems you have written are kept.",
+      "Clear"
+    );
+    if (!ok) return;
+    try {
+      await api.clearHistory();
+      setItems([]);
+    } catch (e) {
+      notify("Couldn't clear", errorText(e));
+    }
   };
 
   return (
@@ -131,18 +140,21 @@ export default function HistoryScreen() {
             testIDPrefix={`history-${item.id}`}
           />
         )}
+        ListHeaderComponent={error ? <LoadError message={error} onRetry={load} /> : null}
         ListEmptyComponent={
-          <View style={styles.empty} testID="history-empty">
-            <Ionicons
-              name="time-outline"
-              size={56}
-              color={COLORS.inkFaint}
-            />
-            <Text style={styles.emptyTitle}>Nothing typed yet.</Text>
-            <Text style={styles.emptyBody}>
-              Generate a prompt and it will pile up here, like carbon copies.
-            </Text>
-          </View>
+          error || !loaded ? null : (
+            <View style={styles.empty} testID="history-empty">
+              <Ionicons
+                name="time-outline"
+                size={56}
+                color={COLORS.inkFaint}
+              />
+              <Text style={styles.emptyTitle}>Nothing typed yet.</Text>
+              <Text style={styles.emptyBody}>
+                Generate a prompt and it will pile up here, like carbon copies.
+              </Text>
+            </View>
+          )
         }
       />
     </SafeAreaView>

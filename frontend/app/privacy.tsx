@@ -6,30 +6,29 @@ import {
   ScrollView,
   TouchableOpacity,
   Linking,
-  Platform,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
 import { COLORS, FONTS } from "../src/theme";
+import { useGoBack, useShowBack } from "../src/useGoBack";
 
 // --- Edit these four constants before shipping to the App Store ---
-const LAST_UPDATED = "April 29, 2026";
+const LAST_UPDATED = "December 26, 2026";
 const CONTACT_EMAIL = "info.discoveredearth@gmail.com";
 const LEGAL_NAME = "Discovered Earth";
 const LEGAL_LOCATION = "San Diego, CA, USA";
 // -----------------------------------------------------------------
 
 export default function PrivacyPolicyScreen() {
-  const router = useRouter();
-  const canGoBack = Platform.OS !== "web" || (globalThis as any).history?.length > 1;
+  const goBack = useGoBack();
+  const canGoBack = useShowBack();
 
   return (
     <SafeAreaView style={styles.root} edges={["top"]}>
       <View style={styles.topBar}>
         {canGoBack ? (
           <TouchableOpacity
-            onPress={() => router.back()}
+            onPress={goBack}
             style={styles.backBtn}
             testID="privacy-back-btn"
           >
@@ -69,8 +68,10 @@ export default function PrivacyPolicyScreen() {
         <Section title="What we do store">
           <Text style={styles.body2}>
             1. <Text style={styles.bold}>Your writing</Text> — prompts you generate,
-            favorites, drafts, and poems marked finished. Stored on our server so
-            you can see them again on the same device or a new one.
+            favorites, drafts, and poems marked finished. Stored on our server under
+            a random key created for your device. We keep only a scrambled
+            (hashed) form of that key. Copy the key from Settings to reach your
+            poems on a new device.
           </Text>
           <Text style={styles.body2}>
             2. <Text style={styles.bold}>Your optional poet signature</Text> — the
@@ -80,7 +81,8 @@ export default function PrivacyPolicyScreen() {
           </Text>
           <Text style={styles.body2}>
             3. <Text style={styles.bold}>Local-only preferences</Text> — your
-            daily-notification time and cached drafts. These live only on your
+            daily-notification time, your key, and a temporary copy of writing
+            that has not reached our server yet. These live only on your
             device.
           </Text>
           <Text style={styles.body2}>
@@ -92,10 +94,14 @@ export default function PrivacyPolicyScreen() {
 
         <Section title="Third-party services">
           <Text style={styles.body2}>
-            <Text style={styles.bold}>Anthropic Claude (via Emergent)</Text> — when
-            you generate a fresh AI prompt, the request is sent to Anthropic's
-            language model through the Emergent integration. No user identifier
-            is included.
+            <Text style={styles.bold}>Hosting</Text> — our server
+            runs on Render and our database on MongoDB Atlas. They store and
+            process the data listed above for us.
+          </Text>
+          <Text style={[styles.body2, { marginTop: 10 }]}>
+            <Text style={styles.bold}>Anthropic Claude</Text> — some prompts are
+            written by Anthropic's AI model. We send it only the category you
+            chose, never your poems or anything that identifies you.
           </Text>
           <TouchableOpacity
             onPress={() => Linking.openURL("https://www.anthropic.com/privacy")}
@@ -103,17 +109,12 @@ export default function PrivacyPolicyScreen() {
           >
             <Text style={styles.link}>anthropic.com/privacy</Text>
           </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => Linking.openURL("https://emergent.sh/privacy")}
-            testID="privacy-emergent-link"
-          >
-            <Text style={styles.link}>emergent.sh/privacy</Text>
-          </TouchableOpacity>
 
           <Text style={[styles.body2, { marginTop: 10 }]}>
             <Text style={styles.bold}>Apple services</Text> — if you save a card to
             Photos, the app writes a single image file to your iOS Photo Library
-            using Apple's standard API. The app never reads your library.
+            using Apple's standard API. The app asks only for permission to add
+            photos, and never reads your library.
           </Text>
 
           <Text style={[styles.body2, { marginTop: 10 }]}>
@@ -122,13 +123,27 @@ export default function PrivacyPolicyScreen() {
         </Section>
 
         <Section title="Data retention & deletion">
-          <Bullet>Clearing the History tab deletes your prompt history.</Bullet>
-          <Bullet>Removing a favorite deletes that favorite.</Bullet>
-          <Bullet>Deleting a draft deletes its text and any "finished" record.</Bullet>
-          <Bullet>Uninstalling the app removes everything stored locally.</Bullet>
           <Bullet>
-            To request full deletion of your server-side data, email us (see
-            Contact below).
+            Clearing the History tab deletes your prompt history. A poem you have
+            written keeps its own copy of the request it answers.
+          </Bullet>
+          <Bullet>Removing a favorite deletes that favorite.</Bullet>
+          <Bullet>
+            “Delete this poem” on the writing screen deletes its text and any
+            finished record.
+          </Bullet>
+          <Bullet>
+            “Delete all my data” in Settings deletes everything we store under
+            your key, straight away.
+          </Bullet>
+          <Bullet>
+            Uninstalling removes what is stored on your device, including your
+            key. It does not delete poems from our server, so delete your data
+            first if you want it gone.
+          </Bullet>
+          <Bullet>
+            We have no names or emails on file, so we cannot find your poems
+            without your key.
           </Bullet>
         </Section>
 

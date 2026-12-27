@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -9,14 +9,18 @@ import {
   Platform,
   ScrollView,
   ActivityIndicator,
-  Alert,
   Animated,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import * as Clipboard from "expo-clipboard";
-import { api } from "../../src/api";
+import { api, MAX_POEM_CHARS } from "../../src/api";
+import { confirm, errorText, notify } from "../../src/dialog";
+import { draftBackup } from "../../src/draftBackup";
+import { DraftSession } from "../../src/draftSession";
+import LoadError from "../../src/LoadError";
+import { useGoBack } from "../../src/useGoBack";
 import { COLORS, FONTS } from "../../src/theme";
 
 export default function DraftScreen() {
@@ -27,9 +31,12 @@ export default function DraftScreen() {
     category?: string;
   }>();
   const router = useRouter();
+  const goBack = useGoBack();
   const [text, setText] = useState("");
   const [loading, setLoading] = useState(true);
-  const [savedAt, setSavedAt] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [status, setStatus] = useState("");
+  const [leaving, setLeaving] = useState(false);
   const [finished, setFinished] = useState(false);
   const [busyFinish, setBusyFinish] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -56,67 +63,142 @@ export default function DraftScreen() {
     ]).start();
   };
 
-  useEffect(() => {
-    if (!id) return;
-    api
-      .getDraft(id as string)
-      .then((d) => {
-        setText(d.text || "");
-        setFinished(!!d.finished);
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [id]);
-
-  const persistNow = useCallback(
-    async (value: string) => {
-      if (!id) return;
-      try {
-        await api.saveDraft(id, value);
-        setSavedAt(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
-      } catch {}
-    },
+  const session = useMemo(
+    () =>
+      new DraftSession(
+        { load: () => api.getDraft(id), save: (value) => api.saveDraft(id, value) },
+        draftBackup(id)
+      ),
     [id]
   );
 
+  const save = useCallback(async () => {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    try {
+      const saved = await session.flush();
+      if (saved) {
+        setFinished(saved.finished); // clearing the text un-finishes a poem
+        const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        setStatus(session.dirty ? "typing…" : `saved ${time}`);
+      }
+    } catch (e) {
+      setStatus("NOT SAVED · kept on this device");
+      throw e;
+    }
+  }, [session]);
+
+  const saveSoon = useCallback(() => {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    // A failed autosave shows in the status line; the text stays on this device.
+    saveTimer.current = setTimeout(() => save().catch(() => {}), 800);
+  }, [save]);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const { draft, restored, conflict } = await session.load();
+      setFinished(draft.finished);
+      if (conflict !== null) {
+        const useMine = await confirm(
+          "Unsaved writing found",
+          "This device has writing that was never saved, but the saved poem has changed since. Replace the saved poem with the writing from this device?",
+          "Replace"
+        );
+        if (useMine) session.edit(conflict);
+        else await session.forgetBackup();
+      }
+      setText(session.text);
+      if (restored) setStatus("restored unsaved writing");
+      if (session.dirty) saveSoon();
+    } catch (e) {
+      setLoadError(errorText(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [session, saveSoon]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const ready = !loading && !loadError;
+
   const handleChange = (v: string) => {
     setText(v);
-    if (saveTimer.current) clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => persistNow(v), 800);
+    setStatus("typing…");
+    session.edit(v);
+    saveSoon();
   };
 
-  const handleSaveNow = async () => {
-    if (saveTimer.current) clearTimeout(saveTimer.current);
-    await persistNow(text);
+  const saveOrExplain = async (): Promise<boolean> => {
+    try {
+      await save();
+      return true;
+    } catch (e) {
+      notify("Not saved yet", `${errorText(e)}\n\nYour writing is kept on this device.`);
+      return false;
+    }
+  };
+
+  const handleBack = async () => {
+    setLeaving(true);
+    try {
+      await save();
+      goBack();
+    } catch (e) {
+      const leave = await confirm(
+        "Not saved yet",
+        `${errorText(e)}\n\nYour writing is kept on this device and will be restored when you open this poem again. Leave anyway?`,
+        "Leave"
+      );
+      if (leave) goBack();
+    } finally {
+      setLeaving(false);
+    }
   };
 
   const handleToggleFinish = async () => {
-    if (!id || busyFinish) return;
+    if (busyFinish) return;
     if (!finished && !text.trim()) {
-      Alert.alert("Nothing to finish", "Write something first.");
+      notify("Nothing to finish", "Write something first.");
       return;
     }
     setBusyFinish(true);
     try {
-      await handleSaveNow();
+      if (!(await saveOrExplain())) return;
       if (finished) {
-        await api.unfinishDraft(id as string);
+        await api.unfinishDraft(id);
         setFinished(false);
       } else {
-        await api.finishDraft(id as string);
+        await api.finishDraft(id);
         setFinished(true);
         playFinishedStamp();
       }
-    } catch {
-      Alert.alert("Couldn't update", "Try again.");
+    } catch (e) {
+      notify("Couldn't update", errorText(e));
     } finally {
       setBusyFinish(false);
     }
   };
 
+  const handleDelete = async () => {
+    if (!(await confirm("Delete this poem?", "Your poem will be permanently deleted.", "Delete"))) return;
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    await session.close(); // so a late save cannot bring it back
+    try {
+      await api.deleteDraft(id);
+      await session.forgetBackup();
+      goBack();
+    } catch (e) {
+      session.reopen();
+      notify("Couldn't delete", errorText(e));
+    }
+  };
+
   const handleCopy = async () => {
     await Clipboard.setStringAsync(text);
-    if (Platform.OS === "web") Alert.alert("Copied", "Your poem is on the clipboard.");
+    notify("Copied", "Your poem is on the clipboard.");
   };
 
   const wc = text.trim() ? text.trim().split(/\s+/).length : 0;
@@ -129,10 +211,8 @@ export default function DraftScreen() {
       >
         <View style={styles.topBar}>
           <TouchableOpacity
-            onPress={async () => {
-              await handleSaveNow();
-              router.back();
-            }}
+            onPress={handleBack}
+            disabled={leaving}
             testID="draft-back-btn"
             style={styles.backBtn}
           >
@@ -142,8 +222,9 @@ export default function DraftScreen() {
           <Text style={styles.topKicker}>— THE DESK —</Text>
           <View style={styles.topRight}>
             <TouchableOpacity
+              disabled={!ready}
               onPress={async () => {
-                await handleSaveNow();
+                if (!(await saveOrExplain())) return;
                 router.push({
                   pathname: "/export/[id]",
                   params: {
@@ -159,7 +240,7 @@ export default function DraftScreen() {
             >
               <Ionicons name="image-outline" size={22} color={COLORS.ink} />
             </TouchableOpacity>
-            <TouchableOpacity onPress={handleCopy} testID="draft-copy-btn" style={styles.topIconBtn}>
+            <TouchableOpacity onPress={handleCopy} disabled={!ready} testID="draft-copy-btn" style={styles.topIconBtn}>
               <Ionicons name="copy-outline" size={22} color={COLORS.ink} />
             </TouchableOpacity>
           </View>
@@ -182,12 +263,18 @@ export default function DraftScreen() {
 
           {loading ? (
             <ActivityIndicator color={COLORS.red} style={{ marginTop: 24 }} />
+          ) : loadError ? (
+            <LoadError
+              message={`Your poem couldn't be opened. It has not been changed.\n\n${loadError}`}
+              onRetry={load}
+            />
           ) : (
             <TextInput
               testID="draft-textarea"
               value={text}
               onChangeText={handleChange}
               multiline
+              maxLength={MAX_POEM_CHARS}
               autoFocus
               placeholder={
                 "Begin typing.\nLeft-aligned, ragged right.\nLet the first line arrive before you second-guess it."
@@ -201,10 +288,11 @@ export default function DraftScreen() {
           <View style={styles.footerRow}>
             <Text style={styles.meta}>
               {wc} {wc === 1 ? "word" : "words"}
-              {savedAt ? ` · saved ${savedAt}` : " · typing…"}
+              {status ? ` · ${status}` : ""}
             </Text>
             <TouchableOpacity
-              onPress={handleSaveNow}
+              onPress={saveOrExplain}
+              disabled={!ready}
               style={styles.saveBtn}
               testID="draft-save-btn"
             >
@@ -215,7 +303,7 @@ export default function DraftScreen() {
 
           <TouchableOpacity
             onPress={handleToggleFinish}
-            disabled={busyFinish || loading}
+            disabled={busyFinish || !ready}
             testID="draft-finish-btn"
             style={[
               styles.finishBtn,
@@ -242,6 +330,12 @@ export default function DraftScreen() {
               </>
             )}
           </TouchableOpacity>
+
+          {ready && (
+            <TouchableOpacity onPress={handleDelete} testID="draft-delete-btn" style={styles.deleteBtn}>
+              <Text style={styles.deleteText}>Delete this poem</Text>
+            </TouchableOpacity>
+          )}
         </ScrollView>
 
         {/* Quiet finished stamp overlay */}
@@ -394,6 +488,13 @@ const styles = StyleSheet.create({
     letterSpacing: 2,
     fontWeight: "700",
     textTransform: "uppercase",
+  },
+  deleteBtn: { marginTop: 18, paddingVertical: 10, alignItems: "center" },
+  deleteText: {
+    fontFamily: FONTS.mono,
+    fontSize: 12,
+    color: COLORS.inkSoft,
+    textDecorationLine: "underline",
   },
   stampOverlay: {
     position: "absolute",

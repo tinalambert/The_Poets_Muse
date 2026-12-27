@@ -6,12 +6,12 @@ import {
   ScrollView,
   TouchableOpacity,
   Linking,
-  Platform,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { COLORS, FONTS } from "../src/theme";
+import { useGoBack, useShowBack } from "../src/useGoBack";
 
 // --- Edit these before shipping ---
 const CONTACT_EMAIL = "info.discoveredearth@gmail.com";
@@ -21,14 +21,15 @@ const RESPONSE_WINDOW = "within 2 business days";
 
 export default function SupportScreen() {
   const router = useRouter();
-  const canGoBack = Platform.OS !== "web" || (globalThis as any).history?.length > 1;
+  const goBack = useGoBack();
+  const canGoBack = useShowBack();
 
   return (
     <SafeAreaView style={styles.root} edges={["top"]}>
       <View style={styles.topBar}>
         {canGoBack ? (
           <TouchableOpacity
-            onPress={() => router.back()}
+            onPress={goBack}
             style={styles.backBtn}
             testID="support-back-btn"
           >
@@ -80,11 +81,11 @@ export default function SupportScreen() {
           />
           <Faq
             q="Where do my finished poems live if I uninstall?"
-            a="Local-only preferences (like your notification time) are gone, but your written poems are stored on our server under an anonymous device key. Reinstall the app to get them back. To fully delete server-side data, email us."
+            a="Local-only preferences (like your notification time) are gone, but your poems stay on our server under your private poem key. Before uninstalling, copy the key from Settings → Your Poem Key. After reinstalling, paste it there to get your poems back. We can't recover poems without the key."
           />
           <Faq
             q="The daily notification never fires."
-            a="Notifications work on iOS/Android builds, not in the web preview. Make sure notifications are enabled for Poet's Muse in iOS Settings, and that the time you set isn't in the past for today."
+            a="Notifications work in the iOS and Android apps, not on the web. Make sure notifications are enabled for Poet's Muse in iOS Settings."
           />
           <Faq
             q="My Word (.docx) chapbook won't open."
@@ -108,7 +109,7 @@ export default function SupportScreen() {
 
         <Section title="Privacy & data">
           <Text style={styles.body2}>
-            See our full privacy policy for what we store and how to request deletion.
+            See our full privacy policy for what we store. You can delete one poem from its writing screen, or everything from Settings.
           </Text>
           <TouchableOpacity
             onPress={() => router.push("/privacy")}

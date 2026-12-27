@@ -5,16 +5,14 @@ import re
 import uuid
 import zipfile
 import pytest
-import requests
+from conftest import new_client
 
-BASE_URL = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "https://prompt-poet-1.preview.emergentagent.com").rstrip("/")
+BASE_URL = os.environ["API_URL"]  # set by conftest.py
 
 
 @pytest.fixture(scope="module")
 def session():
-    s = requests.Session()
-    s.headers.update({"Content-Type": "application/json"})
-    return s
+    return new_client()
 
 
 @pytest.fixture(scope="module")

@@ -5,15 +5,14 @@ import {
   StyleSheet,
   FlatList,
   RefreshControl,
-  Platform,
-  Alert,
-  TouchableOpacity,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import { api, type Prompt } from "../../src/api";
+import { errorText, notify } from "../../src/dialog";
+import LoadError from "../../src/LoadError";
 import { COLORS, FONTS } from "../../src/theme";
 import PromptCard from "../../src/PromptCard";
 
@@ -21,12 +20,18 @@ export default function FavoritesScreen() {
   const router = useRouter();
   const [items, setItems] = useState<Prompt[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
 
   const load = useCallback(async () => {
     try {
       const favs = await api.favorites();
       setItems(favs);
-    } catch {}
+      setError(null);
+      setLoaded(true);
+    } catch (e) {
+      setError(errorText(e));
+    }
   }, []);
 
   useFocusEffect(
@@ -43,12 +48,16 @@ export default function FavoritesScreen() {
 
   const handleCopy = async (p: Prompt) => {
     await Clipboard.setStringAsync(`From ${p.persona}:\n\n${p.scenario}`);
-    if (Platform.OS === "web") Alert.alert("Copied", "Prompt copied.");
+    notify("Copied", "Prompt copied.");
   };
 
   const handleDelete = async (id: string) => {
-    await api.deleteFavorite(id);
-    setItems((prev) => prev.filter((x) => x.id !== id));
+    try {
+      await api.deleteFavorite(id);
+      setItems((prev) => prev.filter((x) => x.id !== id));
+    } catch (e) {
+      notify("Couldn't remove", errorText(e));
+    }
   };
 
   return (
@@ -84,14 +93,17 @@ export default function FavoritesScreen() {
             testIDPrefix={`fav-${item.id}`}
           />
         )}
+        ListHeaderComponent={error ? <LoadError message={error} onRetry={load} /> : null}
         ListEmptyComponent={
-          <View style={styles.empty} testID="favorites-empty">
-            <Ionicons name="heart-outline" size={56} color={COLORS.inkFaint} />
-            <Text style={styles.emptyTitle}>No keepsakes yet.</Text>
-            <Text style={styles.emptyBody}>
-              Tap the heart on any prompt that stops you mid-sip.
-            </Text>
-          </View>
+          error || !loaded ? null : (
+            <View style={styles.empty} testID="favorites-empty">
+              <Ionicons name="heart-outline" size={56} color={COLORS.inkFaint} />
+              <Text style={styles.emptyTitle}>No keepsakes yet.</Text>
+              <Text style={styles.emptyBody}>
+                Tap the heart on any prompt that stops you mid-sip.
+              </Text>
+            </View>
+          )
         }
       />
     </SafeAreaView>

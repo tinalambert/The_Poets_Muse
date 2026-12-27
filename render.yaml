@@ -1,0 +1,22 @@
+# Render setup for the API. In Render: New > Blueprint, then pick this repository.
+services:
+  - type: web
+    name: poets-muse-api
+    runtime: python
+    # Free servers sleep after 15 idle minutes and take about a minute to wake, which is
+    # longer than the app waits. Choose a paid plan before releasing to the App Store.
+    plan: free
+    region: oregon
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn server:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    autoDeployTrigger: "off" # deploy by hand, so a push never changes the live app
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.16
+      - key: DB_NAME
+        value: poets_muse
+      - key: MONGO_URL # Render asks for this; paste the MongoDB Atlas address there, never here
+        sync: false
+      # To turn on live AI prompts later, add ANTHROPIC_API_KEY in Render's dashboard.

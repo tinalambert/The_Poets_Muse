@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -7,24 +7,23 @@ import {
   ScrollView,
   ActivityIndicator,
   Platform,
-  Alert,
-  Dimensions,
+  useWindowDimensions,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import ViewShot, { captureRef } from "react-native-view-shot";
-import * as Sharing from "expo-sharing";
 import * as MediaLibrary from "expo-media-library";
-import * as Print from "expo-print";
-import { CATEGORY_LABELS, api } from "../../src/api";
+import { api, categoryLabel, type Profile } from "../../src/api";
+import { captureCard, CARD_PX } from "../../src/capture";
+import { errorText, notify } from "../../src/dialog";
+import { downloadUrl, shareFile } from "../../src/files";
+import LoadError from "../../src/LoadError";
+import { exportPdf } from "../../src/pdf";
+import { useGoBack } from "../../src/useGoBack";
 import { COLORS, FONTS, CATEGORY_COLORS } from "../../src/theme";
 import { singleCardHtml } from "../../src/cardHtml";
 
 type Format = "portrait" | "square";
-
-const { width: SCREEN_W } = Dimensions.get("window");
-const CARD_MAX_W = Math.min(SCREEN_W - 40, 380);
 
 export default function ExportScreen() {
   const { id, persona, scenario, category } = useLocalSearchParams<{
@@ -33,142 +32,98 @@ export default function ExportScreen() {
     scenario?: string;
     category?: string;
   }>();
-  const router = useRouter();
-  const shotRef = useRef<ViewShot | null>(null);
+  const goBack = useGoBack();
+  const cardRef = useRef<View | null>(null);
+  const { width: screenWidth } = useWindowDimensions();
   const [poem, setPoem] = useState("");
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState<"share" | "save" | "pdf" | "order" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [measured, setMeasured] = useState(0);
+  const [busy, setBusy] = useState<"share" | "save" | "pdf" | null>(null);
   const [format, setFormat] = useState<Format>("portrait");
-  const [profile, setProfile] = useState<{
-    handle: string;
-    commission_url: string;
-    watermark_enabled: boolean;
-  }>({ handle: "", commission_url: "", watermark_enabled: false });
+  const [profile, setProfile] = useState<Profile>({ handle: "", commission_url: "", watermark_enabled: false });
 
-  useEffect(() => {
-    if (!id) return;
-    Promise.all([api.getDraft(id as string), api.profile().catch(() => null)])
-      .then(([d, p]) => {
-        setPoem(d.text || "");
-        if (p) setProfile(p);
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [draft, p] = await Promise.all([api.getDraft(id), api.profile()]);
+      setPoem(draft.text);
+      setProfile(p);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setLoading(false);
+    }
   }, [id]);
 
-  const cardWidth = CARD_MAX_W;
-  const cardHeight =
-    format === "portrait" ? Math.round(cardWidth * 1.25) : cardWidth; // 4:5 or 1:1
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  // The card starts at the chosen shape and grows if the poem needs more room.
+  const target = format === "portrait" ? 1.25 : 1; // height ÷ width
+  const cardWidth = Math.min(screenWidth - 40, 380);
+  // Layout rounds to whole pixels, so ignore a difference of one.
+  const aspect = measured > cardWidth * target + 1 ? measured / cardWidth : target;
+  const label = categoryLabel(category);
   const stampColor = CATEGORY_COLORS[category || ""] || COLORS.red;
+  const cardName = `poets-muse-${id?.slice(0, 8) || "card"}`;
 
-  const capture = async (): Promise<string> => {
-    if (!shotRef.current) throw new Error("Preview not ready");
-    const uri = await captureRef(shotRef, {
-      format: "png",
-      quality: 1,
-      result: Platform.OS === "web" ? "data-uri" : "tmpfile",
-      width: 1080,
-      height: format === "portrait" ? 1350 : 1080,
+  const run = async (kind: "share" | "save" | "pdf", failure: string, work: () => Promise<void>) => {
+    if (!poem.trim()) {
+      notify("Nothing to export", "Write a poem first.");
+      return;
+    }
+    setBusy(kind);
+    try {
+      await work();
+    } catch (e) {
+      notify(failure, errorText(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleShare = () =>
+    run("share", "Couldn't export", async () => {
+      const uri = await captureCard(cardRef, aspect);
+      if (Platform.OS === "web") downloadUrl(uri, `${cardName}.png`);
+      else await shareFile(uri, "image/png", "Share your typewriter poem");
     });
-    return uri;
-  };
 
-  const handleShare = async () => {
-    if (!poem.trim()) {
-      Alert.alert("Nothing to share", "Write a poem first.");
-      return;
-    }
-    try {
-      setBusy("share");
-      const uri = await capture();
-      if (Platform.OS === "web") {
-        const a = (globalThis as any).document.createElement("a");
-        a.href = uri;
-        a.download = `poets-muse-${id?.slice(0, 8) || "card"}.png`;
-        a.click();
-      } else if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(uri, {
-          mimeType: "image/png",
-          dialogTitle: "Share your typewriter poem",
-        });
-      } else {
-        Alert.alert("Ready", `Image saved to: ${uri}`);
-      }
-    } catch (e: any) {
-      Alert.alert("Couldn't export", e?.message ?? "Try again.");
-    } finally {
-      setBusy(null);
-    }
-  };
+  const handleSave = () =>
+    run("save", "Couldn't save", async () => {
+      // true = add-only access: the app never asks to read the photo library
+      const { status } = await MediaLibrary.requestPermissionsAsync(true);
+      if (status !== "granted") throw new Error("Allow Photos access to save the card.");
+      await MediaLibrary.saveToLibraryAsync(await captureCard(cardRef, aspect));
+      notify("Saved", "Your typewriter card is in your photo library.");
+    });
 
-  const handleSave = async () => {
-    if (Platform.OS === "web") {
-      return handleShare(); // download on web
-    }
-    if (!poem.trim()) {
-      Alert.alert("Nothing to save", "Write a poem first.");
-      return;
-    }
-    try {
-      setBusy("save");
-      const { status } = await MediaLibrary.requestPermissionsAsync();
-      if (status !== "granted") {
-        Alert.alert("Permission needed", "Allow Photos access to save the card.");
-        return;
-      }
-      const uri = await capture();
-      await MediaLibrary.saveToLibraryAsync(uri);
-      Alert.alert("Saved", "Your typewriter card is in your photo library.");
-    } catch (e: any) {
-      Alert.alert("Couldn't save", e?.message ?? "Try again.");
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const handlePdf = async () => {
-    if (!poem.trim()) {
-      Alert.alert("Nothing to print", "Write a poem first.");
-      return;
-    }
-    try {
-      setBusy("pdf");
-      const html = singleCardHtml({
-        persona: persona as string,
-        scenario: scenario as string,
-        category: category as string,
-        categoryLabel: CATEGORY_LABELS[(category as any) || "all"],
-        poem,
-        handle: profile.handle,
-        commissionUrl: profile.commission_url,
-        watermarkEnabled: profile.watermark_enabled,
-      });
-      const { uri } = await Print.printToFileAsync({ html, base64: false });
-      if (Platform.OS === "web") {
-        const a = (globalThis as any).document.createElement("a");
-        a.href = uri;
-        a.download = `poets-muse-${(id as string)?.slice(0, 8) || "card"}.pdf`;
-        a.click();
-      } else if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(uri, { mimeType: "application/pdf", dialogTitle: "Share PDF" });
-      } else {
-        Alert.alert("PDF ready", `Saved to: ${uri}`);
-      }
-    } catch (e: any) {
-      Alert.alert("Couldn't make PDF", e?.message ?? "Try again.");
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const handleOrder = undefined; // removed: print-on-demand was dropped
+  const handlePdf = () =>
+    run("pdf", "Couldn't make PDF", () =>
+      exportPdf(
+        singleCardHtml({
+          persona,
+          scenario,
+          category,
+          categoryLabel: label,
+          poem,
+          handle: profile.handle,
+          commissionUrl: profile.commission_url,
+          watermarkEnabled: profile.watermark_enabled,
+        }),
+        "Share PDF"
+      )
+    );
 
   return (
     <SafeAreaView style={styles.root} edges={["top"]}>
       {/* Top bar */}
       <View style={styles.topBar}>
         <TouchableOpacity
-          onPress={() => router.back()}
+          onPress={goBack}
           style={styles.backBtn}
           testID="export-back-btn"
         >
@@ -226,23 +181,15 @@ export default function ExportScreen() {
         <View style={styles.previewWrap} testID="export-preview">
           {loading ? (
             <ActivityIndicator color={COLORS.red} />
+          ) : error ? (
+            <LoadError message={error} onRetry={load} />
           ) : (
-            <ViewShot
-              ref={shotRef}
-              options={{
-                format: "png",
-                quality: 1,
-                width: 1080,
-                height: format === "portrait" ? 1350 : 1080,
-              }}
-              style={{ width: cardWidth, height: cardHeight }}
+            <View
+              ref={cardRef}
+              collapsable={false}
+              onLayout={(e) => setMeasured(e.nativeEvent.layout.height)}
+              style={[styles.card, { width: cardWidth, minHeight: cardWidth * target }]}
             >
-              <View
-                style={[
-                  styles.card,
-                  { width: cardWidth, height: cardHeight },
-                ]}
-              >
                 {/* Header area */}
                 <View style={styles.cardHeader}>
                   <Text style={styles.cardKicker}>— A STRANGER ASKED —</Text>
@@ -253,14 +200,14 @@ export default function ExportScreen() {
                     ]}
                   >
                     <Text style={[styles.cardStampText, { color: stampColor }]}>
-                      {CATEGORY_LABELS[(category as any) || "all"] || "PROMPT"}
+                      {label || "PROMPT"}
                     </Text>
                   </View>
                 </View>
 
                 {persona ? <Text style={styles.cardPersona}>From: {persona}</Text> : null}
                 {scenario ? (
-                  <Text style={styles.cardScenario} numberOfLines={format === "square" ? 3 : 5}>
+                  <Text style={styles.cardScenario}>
                     {scenario}
                   </Text>
                 ) : null}
@@ -269,10 +216,7 @@ export default function ExportScreen() {
 
                 <Text style={styles.cardKickerSmall}>— I WROTE —</Text>
 
-                <Text
-                  style={styles.cardPoem}
-                  numberOfLines={format === "square" ? 8 : 14}
-                >
+                <Text style={styles.cardPoem} testID="export-poem">
                   {poem.trim() || "(your poem will appear here)"}
                 </Text>
 
@@ -290,12 +234,11 @@ export default function ExportScreen() {
                     </Text>
                   ) : null}
                 </View>
-              </View>
-            </ViewShot>
+            </View>
           )}
         </View>
 
-        {!poem.trim() && !loading ? (
+        {!poem.trim() && !loading && !error ? (
           <Text style={styles.hint}>
             Write something on the draft screen first, then come back to export.
           </Text>
@@ -356,7 +299,12 @@ export default function ExportScreen() {
           </TouchableOpacity>
         </View>
 
-        <Text style={styles.footnote}>* renders at 1080 × {format === "portrait" ? 1350 : 1080} *</Text>
+        <Text style={styles.footnote}>* renders at {CARD_PX} × {Math.round(CARD_PX * aspect)} *</Text>
+        {aspect > target + 0.02 ? (
+          <Text style={styles.footnote} testID="export-tall-note">
+            {`Your poem needs more room than ${format === "portrait" ? "4:5" : "1:1"}, so the image is taller. Nothing is cut off.`}
+          </Text>
+        ) : null}
       </ScrollView>
     </SafeAreaView>
   );
@@ -470,7 +418,8 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 22,
     color: COLORS.ink,
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 0,
   },
   cardFooter: { marginTop: 10 },
   footerRule: {

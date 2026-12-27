@@ -1,5 +1,7 @@
 // HTML card renderer used for PDF exports (expo-print) and shared theming.
 
+import { CATEGORY_COLORS } from "./theme";
+
 export type CardData = {
   persona?: string;
   scenario?: string;
@@ -19,17 +21,9 @@ const escapeHtml = (s: string) =>
 
 const lineBreaks = (s: string) => escapeHtml(s).replace(/\n/g, "<br/>");
 
-export const CATEGORY_STAMP_COLOR: Record<string, string> = {
-  romantic: "#BA3228",
-  grief: "#6A655F",
-  whimsical: "#C98A2E",
-  milestone: "#4A6B4E",
-  oddly_specific: "#5B4A7A",
-};
-
 export function singleCardHtml(card: CardData, opts?: { pageSizeMm?: [number, number] }) {
   const [w, h] = opts?.pageSizeMm || [105, 148]; // A6 default
-  const stamp = CATEGORY_STAMP_COLOR[card.category || ""] || "#BA3228";
+  const stamp = CATEGORY_COLORS[card.category || ""] || "#BA3228";
   const showWatermark = !!(
     card.watermarkEnabled &&
     (card.handle || card.commissionUrl)
@@ -51,9 +45,9 @@ export function singleCardHtml(card: CardData, opts?: { pageSizeMm?: [number, nu
       color: #2D2B2A;
     }
     .page {
-      width: ${w}mm; height: ${h}mm;
+      width: ${w}mm; min-height: ${h}mm;
       box-sizing: border-box; padding: 10mm;
-      background: #FCFAF8;
+      background: #FCFAF8; -webkit-box-decoration-break: clone; box-decoration-break: clone;
       display: flex; flex-direction: column;
     }
     .kicker { font-size: 8px; letter-spacing: 3px; color: #6A655F; }
@@ -121,8 +115,8 @@ export function chapbookHtml(opts: {
     @page { size: A5; margin: 0; }
     html, body { margin: 0; padding: 0; background: #F4F1EA; color: #2D2B2A;
       font-family: "Courier Prime","Courier New",Courier,monospace; }
-    .page { width: 148mm; height: 210mm; box-sizing: border-box; padding: 16mm 14mm;
-      page-break-after: always; background: #FCFAF8; display:flex; flex-direction:column; }
+    .page { width: 148mm; min-height: 210mm; box-sizing: border-box; padding: 16mm 14mm;
+      page-break-after: always; background: #FCFAF8; -webkit-box-decoration-break: clone; box-decoration-break: clone; display:flex; flex-direction:column; }
     .page:last-child { page-break-after: auto; }
     .cover-title { font-family: Georgia, "Playfair Display", serif; font-size: 34px; font-weight: 700; text-align: center; margin-top: 40mm; }
     .cover-sub { font-size: 12px; letter-spacing: 4px; text-align: center; color: #6A655F; margin-top: 6mm; text-transform: uppercase; }

@@ -1,5 +1,6 @@
 import { Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { CHANNEL_ID, dailyTrigger } from "./notificationTrigger";
 
 // Use dynamic require so web bundles don't blow up if module missing in env
 let Notifications: any = null;
@@ -41,45 +42,45 @@ export async function isNotificationsSupported(): Promise<boolean> {
   return Platform.OS !== "web" && !!Notifications;
 }
 
-async function cancelExisting() {
-  if (!Notifications) return;
-  const id = await AsyncStorage.getItem(NOTIF_ID_KEY);
-  if (id) {
-    try {
-      await Notifications.cancelScheduledNotificationAsync(id);
-    } catch {}
-    await AsyncStorage.removeItem(NOTIF_ID_KEY);
+async function cancel(id: string | null) {
+  if (id && Notifications) {
+    await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
   }
 }
 
-export async function scheduleDaily(prefs: NotifPrefs): Promise<string> {
-  await savePrefs(prefs);
+export async function scheduleDaily(prefs: NotifPrefs): Promise<void> {
   if (!(await isNotificationsSupported())) {
     throw new Error("Notifications aren't supported on web. Try the mobile app.");
+  }
+  if (Platform.OS === "android") {
+    // Android needs the channel to exist before it will ask for permission or deliver.
+    await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
+      name: "Daily prompt",
+      importance: Notifications.AndroidImportance.DEFAULT,
+    });
   }
   const { status } = await Notifications.requestPermissionsAsync();
   if (status !== "granted") {
     throw new Error("Permission denied for notifications.");
   }
-  await cancelExisting();
+  const previous = await AsyncStorage.getItem(NOTIF_ID_KEY);
   const id = await Notifications.scheduleNotificationAsync({
     content: {
       title: "A stranger is waiting.",
       body: "Someone wants a poem today. What can you write for them?",
       sound: true,
     },
-    trigger: {
-      hour: prefs.hour,
-      minute: prefs.minute,
-      repeats: true,
-      channelId: "daily-muse",
-    },
+    trigger: dailyTrigger(prefs.hour, prefs.minute),
   });
+  // The new schedule exists, so it is now safe to drop the old one and remember this choice.
   await AsyncStorage.setItem(NOTIF_ID_KEY, id);
-  return id;
+  await cancel(previous);
+  await savePrefs(prefs);
 }
 
-export async function disableDaily() {
-  await savePrefs({ enabled: false, hour: 9, minute: 0 });
-  await cancelExisting();
+/** Turn delivery off, keeping the chosen time. */
+export async function disableDaily(prefs: NotifPrefs): Promise<void> {
+  await cancel(await AsyncStorage.getItem(NOTIF_ID_KEY));
+  await AsyncStorage.removeItem(NOTIF_ID_KEY);
+  await savePrefs({ ...prefs, enabled: false });
 }

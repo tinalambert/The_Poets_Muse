@@ -1,8 +1,13 @@
+import { Ionicons } from "@expo/vector-icons";
+import { useFonts } from "expo-font";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 export default function RootLayout() {
+  // Loaded here so the pre-built web pages include the icons and match what the browser draws.
+  useFonts(Ionicons.font);
+
   return (
     <SafeAreaProvider>
       <Stack screenOptions={{ headerShown: false }}>

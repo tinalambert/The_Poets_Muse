@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -6,7 +6,6 @@ import {
   TouchableOpacity,
   TextInput,
   Switch,
-  Alert,
   Platform,
   ScrollView,
   KeyboardAvoidingView,
@@ -15,7 +14,13 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { COLORS, FONTS } from "../src/theme";
-import { api } from "../src/api";
+import * as Clipboard from "expo-clipboard";
+import { api, deviceKey, type Profile } from "../src/api";
+import { switchDeviceKey } from "../src/device";
+import { confirm, errorText, notify } from "../src/dialog";
+import { clearDraftBackups } from "../src/draftBackup";
+import LoadError from "../src/LoadError";
+import { useGoBack } from "../src/useGoBack";
 import {
   loadPrefs,
   scheduleDaily,
@@ -28,6 +33,7 @@ const HOURS = Array.from({ length: 24 }, (_, i) => i);
 
 export default function SettingsScreen() {
   const router = useRouter();
+  const goBack = useGoBack();
   const [prefs, setPrefs] = useState<NotifPrefs>({ enabled: false, hour: 9, minute: 0 });
   const [supported, setSupported] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -36,49 +42,112 @@ export default function SettingsScreen() {
   const [url, setUrl] = useState("");
   const [wm, setWm] = useState(false);
   const [profileSavedAt, setProfileSavedAt] = useState<string | null>(null);
+  const [profileReady, setProfileReady] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [keyInput, setKeyInput] = useState("");
+  const savedProfile = useRef<Profile | null>(null);
+  const profileSaves = useRef<Promise<void>>(Promise.resolve());
+
+  // Fields stay locked until this succeeds, so a failed load cannot save blanks over a signature.
+  const loadProfile = useCallback(async () => {
+    setProfileError(null);
+    setProfileReady(false);
+    try {
+      const p = await api.profile();
+      savedProfile.current = p;
+      setHandle(p.handle);
+      setUrl(p.commission_url);
+      setWm(p.watermark_enabled);
+      setProfileReady(true);
+    } catch (e) {
+      setProfileError(errorText(e));
+    }
+  }, []);
 
   useEffect(() => {
     loadPrefs().then(setPrefs);
     isNotificationsSupported().then(setSupported);
-    api
-      .profile()
-      .then((p) => {
-        setHandle(p.handle || "");
-        setUrl(p.commission_url || "");
-        setWm(!!p.watermark_enabled);
-      })
-      .catch(() => {});
-  }, []);
+    loadProfile();
+  }, [loadProfile]);
 
   const applyNotif = async (next: NotifPrefs) => {
     setSaving(true);
     try {
       if (next.enabled) await scheduleDaily(next);
-      else await disableDaily();
+      else await disableDaily(next);
       setPrefs(next);
-    } catch (e: any) {
-      Alert.alert("Couldn't schedule", e?.message ?? "Try again.");
-      setPrefs({ ...next, enabled: false });
+    } catch (e) {
+      // Nothing was changed, so keep showing the schedule that is still in place.
+      notify("Couldn't schedule", errorText(e));
     } finally {
       setSaving(false);
     }
   };
 
-  const saveProfile = async (overrides?: Partial<{ handle: string; url: string; wm: boolean }>) => {
+  // Saves run one after another, so a slow older save cannot undo a newer one.
+  const saveProfile = (overrides: Partial<Profile> = {}, always = false) => {
+    const sent: Profile = { handle, commission_url: url, watermark_enabled: wm, ...overrides };
+    profileSaves.current = profileSaves.current.then(async () => {
+      const last = savedProfile.current;
+      if (!last) return;
+      const same = (Object.keys(sent) as (keyof Profile)[]).every((k) => sent[k] === last[k]);
+      if (same && !always) return;
+      try {
+        const next = await api.updateProfile(sent);
+        savedProfile.current = next;
+        // Show the tidied value, unless the writer has typed more since.
+        setHandle((now) => (now === sent.handle ? next.handle : now));
+        setUrl((now) => (now === sent.commission_url ? next.commission_url : now));
+        setProfileSavedAt(
+          new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+        );
+      } catch (e) {
+        setWm(last.watermark_enabled);
+        notify("Couldn't save your signature", errorText(e));
+      }
+    });
+  };
+
+  const copyKey = async () => {
     try {
-      const next = await api.updateProfile({
-        handle: overrides?.handle ?? handle,
-        commission_url: overrides?.url ?? url,
-        watermark_enabled: overrides?.wm ?? wm,
-      });
-      setHandle(next.handle);
-      setUrl(next.commission_url);
-      setWm(next.watermark_enabled);
-      setProfileSavedAt(
-        new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-      );
-    } catch {
-      Alert.alert("Couldn't save", "Please try again.");
+      await Clipboard.setStringAsync(await deviceKey());
+      notify("Key copied", "Keep it somewhere private, such as a password manager.");
+    } catch (e) {
+      notify("Couldn't copy", errorText(e));
+    }
+  };
+
+  const restoreKey = async () => {
+    const ok = await confirm(
+      "Switch to this key?",
+      "This device will show the poems that belong to the key you entered. Copy your current key first if you want to come back to the poems here now.",
+      "Switch"
+    );
+    if (!ok) return;
+    try {
+      await switchDeviceKey(keyInput);
+      setKeyInput("");
+      await loadProfile();
+      notify("Key changed", "Your poems for this key are now in the app.");
+    } catch (e) {
+      notify("Couldn't switch", errorText(e));
+    }
+  };
+
+  const deleteEverything = async () => {
+    const ok = await confirm(
+      "Delete all your data?",
+      "This permanently deletes every poem and cannot be undone.",
+      "Delete everything"
+    );
+    if (!ok) return;
+    try {
+      await api.deleteEverything();
+      await clearDraftBackups();
+      await loadProfile();
+      notify("Deleted", "All of your data has been deleted.");
+    } catch (e) {
+      notify("Couldn't delete", errorText(e));
     }
   };
 
@@ -89,7 +158,7 @@ export default function SettingsScreen() {
     <SafeAreaView style={styles.root} edges={["top"]}>
       <View style={styles.topBar}>
         <TouchableOpacity
-          onPress={() => router.back()}
+          onPress={goBack}
           style={styles.backBtn}
           testID="settings-back-btn"
         >
@@ -111,6 +180,8 @@ export default function SettingsScreen() {
             Sign your exported cards and chapbooks. Optional watermark turns every share into a tiny business card.
           </Text>
 
+          {profileError && <LoadError message={profileError} onRetry={loadProfile} />}
+
           <Text style={styles.inputLabel}>Handle</Text>
           <View style={styles.handleRow}>
             <Text style={styles.at}>@</Text>
@@ -119,6 +190,7 @@ export default function SettingsScreen() {
               value={handle}
               onChangeText={setHandle}
               onBlur={() => saveProfile()}
+              editable={profileReady}
               placeholder="janepoet"
               placeholderTextColor={COLORS.inkFaint}
               autoCapitalize="none"
@@ -133,6 +205,7 @@ export default function SettingsScreen() {
             value={url}
             onChangeText={setUrl}
             onBlur={() => saveProfile()}
+            editable={profileReady}
             placeholder="janepoet.co"
             placeholderTextColor={COLORS.inkFaint}
             autoCapitalize="none"
@@ -151,9 +224,10 @@ export default function SettingsScreen() {
             <Switch
               testID="profile-watermark-switch"
               value={wm}
+              disabled={!profileReady}
               onValueChange={(v) => {
                 setWm(v);
-                saveProfile({ wm: v });
+                saveProfile({ watermark_enabled: v });
               }}
               trackColor={{ false: COLORS.border, true: COLORS.red }}
               thumbColor={COLORS.paperSurface}
@@ -163,7 +237,8 @@ export default function SettingsScreen() {
           <TouchableOpacity
             testID="profile-save-btn"
             style={styles.saveBtn}
-            onPress={() => saveProfile()}
+            disabled={!profileReady}
+            onPress={() => saveProfile({}, true)}
           >
             <Text style={styles.saveBtnText}>
               SAVE SIGNATURE{profileSavedAt ? ` · saved ${profileSavedAt}` : ""}
@@ -237,6 +312,50 @@ export default function SettingsScreen() {
             * notifications run while the app is installed on this device *
             {Platform.OS === "web" ? "\n(preview web view does not support push)" : ""}
           </Text>
+
+          {/* Poem key */}
+          <Text style={[styles.sectionTitle, { marginTop: 36 }]}>Your Poem Key</Text>
+          <Text style={styles.sectionBody}>
+            There is no account. This private key is the only way to reach your poems, so copy it somewhere safe. You will need it on a new phone or after reinstalling. Anyone with the key can read and change your poems.
+          </Text>
+          <TouchableOpacity testID="copy-key-btn" style={styles.saveBtn} onPress={copyKey}>
+            <Text style={styles.saveBtnText}>COPY MY KEY</Text>
+          </TouchableOpacity>
+          <Text style={[styles.inputLabel, { marginTop: 18 }]}>Restore poems with a key</Text>
+          <View style={styles.handleRow}>
+            <TextInput
+              testID="restore-key-input"
+              value={keyInput}
+              onChangeText={setKeyInput}
+              placeholder="Paste a key"
+              placeholderTextColor={COLORS.inkFaint}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={styles.input}
+              maxLength={200}
+            />
+          </View>
+          <TouchableOpacity
+            testID="restore-key-btn"
+            style={[styles.saveBtn, !keyInput.trim() && { opacity: 0.4 }]}
+            disabled={!keyInput.trim()}
+            onPress={restoreKey}
+          >
+            <Text style={styles.saveBtnText}>USE THIS KEY</Text>
+          </TouchableOpacity>
+
+          {/* Delete */}
+          <Text style={[styles.sectionTitle, { marginTop: 36 }]}>Delete Everything</Text>
+          <Text style={styles.sectionBody}>
+            Permanently deletes your poems, drafts, favorites, history, streak and signature.
+          </Text>
+          <TouchableOpacity
+            testID="delete-all-btn"
+            style={[styles.saveBtn, { backgroundColor: COLORS.red }]}
+            onPress={deleteEverything}
+          >
+            <Text style={styles.saveBtnText}>DELETE ALL MY DATA</Text>
+          </TouchableOpacity>
 
           <TouchableOpacity
             onPress={() => router.push("/support")}

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -7,60 +7,45 @@ import {
   ScrollView,
   ActivityIndicator,
   Platform,
-  Alert,
   TextInput,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter, useFocusEffect } from "expo-router";
-import * as Print from "expo-print";
-import * as Sharing from "expo-sharing";
-import * as FileSystem from "expo-file-system";
-import { api, CATEGORY_LABELS, type Prompt } from "../src/api";
+import { useFocusEffect } from "expo-router";
+import { api, CATEGORY_LABELS, type CompletedRow, type Profile } from "../src/api";
+import { errorText, notify } from "../src/dialog";
+import { deliver, fileName } from "../src/files";
+import LoadError from "../src/LoadError";
+import { exportPdf } from "../src/pdf";
+import { useGoBack } from "../src/useGoBack";
 import { COLORS, FONTS } from "../src/theme";
 import { chapbookHtml, type CardData } from "../src/cardHtml";
 
-type Row = {
-  draft: {
-    prompt_id: string;
-    text: string;
-    word_count: number;
-    finished_at: string | null;
-    prompt_snapshot?: Prompt | null;
-  };
-  prompt: Prompt | null;
-};
-
 export default function ChapbookScreen() {
-  const router = useRouter();
-  const [rows, setRows] = useState<Row[]>([]);
+  const goBack = useGoBack();
+  const [rows, setRows] = useState<CompletedRow[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [profile, setProfile] = useState<{
-    handle: string;
-    commission_url: string;
-    watermark_enabled: boolean;
-  }>({ handle: "", commission_url: "", watermark_enabled: false });
+  const chosen = useRef(false); // pre-select once, then respect the writer's choices
+  const [error, setError] = useState<string | null>(null);
+  const [profile, setProfile] = useState<Profile>({ handle: "", commission_url: "", watermark_enabled: false });
   const [title, setTitle] = useState("Letters from Strangers");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<"pdf" | "docx" | null>(null);
 
   const load = useCallback(async () => {
     try {
-      setLoading(true);
-      const [completed, p] = await Promise.all([
-        api.completed(),
-        api.profile().catch(() => ({
-          handle: "",
-          commission_url: "",
-          watermark_enabled: false,
-        })),
-      ]);
-      setRows(completed as Row[]);
-      setProfile(p as any);
-      // pre-select all finished poems
-      setSelected(new Set((completed as Row[]).slice(0, 20).map((r) => r.draft.prompt_id)));
-    } catch {
-      // noop
+      const [completed, p] = await Promise.all([api.completed(), api.profile()]);
+      const ids = completed.map((r) => r.draft.prompt_id);
+      setRows(completed);
+      setProfile(p);
+      const keepChoices = chosen.current; // read now: React runs the updater later
+      chosen.current = true;
+      setSelected((prev) =>
+        keepChoices ? new Set(ids.filter((id) => prev.has(id))) : new Set(ids.slice(0, 20))
+      );
+      setError(null);
+    } catch (e) {
+      setError(errorText(e));
     } finally {
       setLoading(false);
     }
@@ -72,16 +57,12 @@ export default function ChapbookScreen() {
     }, [load])
   );
 
-  useEffect(() => { load(); }, [load]);
-
   const toggle = (id: string) => {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else if (next.size < 20) next.add(id);
-      else Alert.alert("Limit", "Max 20 poems per chapbook.");
-      return next;
-    });
+    const next = new Set(selected);
+    if (next.has(id)) next.delete(id);
+    else if (next.size < 20) next.add(id);
+    else return notify("Limit", "Max 20 poems per chapbook.");
+    setSelected(next);
   };
 
   const buildCards = (): CardData[] => {
@@ -105,115 +86,53 @@ export default function ChapbookScreen() {
   const handleGeneratePdf = async () => {
     const cards = buildCards();
     if (cards.length === 0) {
-      Alert.alert("Pick some poems", "Select at least one poem to compile.");
+      notify("Pick some poems", "Select at least one poem to compile.");
       return;
     }
     try {
       setBusy("pdf");
       const html = chapbookHtml({
         title: title.trim() || "A Chapbook",
-        author: profile.handle || "anonymous",
+        author: profile.handle,
         cards,
         commissionUrl: profile.commission_url,
         watermarkEnabled: profile.watermark_enabled,
       });
-      const { uri } = await Print.printToFileAsync({ html, base64: false });
-      if (Platform.OS === "web") {
-        const a = (globalThis as any).document.createElement("a");
-        a.href = uri;
-        a.download = `${(title.trim() || "chapbook").replace(/\s+/g, "-")}.pdf`;
-        a.click();
-      } else if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(uri, {
-          mimeType: "application/pdf",
-          dialogTitle: "Share your chapbook",
-        });
-      } else {
-        Alert.alert("PDF ready", `Saved to: ${uri}`);
-      }
-    } catch (e: any) {
-      Alert.alert("Couldn't make PDF", e?.message ?? "Try again.");
+      await exportPdf(html, "Share your chapbook");
+    } catch (e) {
+      notify("Couldn't make PDF", errorText(e));
     } finally {
       setBusy(null);
     }
   };
 
   const handleGenerateDocx = async () => {
-    const picks = rows.filter((r) => selected.has(r.draft.prompt_id));
-    if (picks.length === 0) {
-      Alert.alert("Pick some poems", "Select at least one finished poem.");
+    const ids = rows.map((r) => r.draft.prompt_id).filter((id) => selected.has(id));
+    if (ids.length === 0) {
+      notify("Pick some poems", "Select at least one finished poem.");
       return;
     }
     try {
       setBusy("docx");
-      const BASE = process.env.EXPO_PUBLIC_BACKEND_URL || "";
-      const body = JSON.stringify({
-        title: title.trim() || "A Chapbook",
-        prompt_ids: picks.map((p) => p.draft.prompt_id),
-      });
-      if (Platform.OS === "web") {
-        const res = await fetch(`${BASE}/api/chapbook/docx`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body,
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const blob = await res.blob();
-        const url = (globalThis as any).URL.createObjectURL(blob);
-        const a = (globalThis as any).document.createElement("a");
-        a.href = url;
-        a.download = `${(title.trim() || "chapbook").replace(/\s+/g, "-")}.docx`;
-        a.click();
-        (globalThis as any).URL.revokeObjectURL(url);
-      } else {
-        const target =
-          (FileSystem as any).cacheDirectory +
-          `${(title.trim() || "chapbook").replace(/\s+/g, "-")}.docx`;
-        const { uri } = await FileSystem.uploadAsync(
-          `${BASE}/api/chapbook/docx`,
-          target,
-          {} as any
-        ).catch(async () => {
-          // Fallback: fetch then write
-          const res = await fetch(`${BASE}/api/chapbook/docx`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body,
-          });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const b = await res.arrayBuffer();
-          const b64 = btoa(
-            new Uint8Array(b).reduce((s, c) => s + String.fromCharCode(c), "")
-          );
-          await FileSystem.writeAsStringAsync(target, b64, {
-            encoding: (FileSystem as any).EncodingType.Base64,
-          });
-          return { uri: target };
-        });
-        if (await Sharing.isAvailableAsync()) {
-          await Sharing.shareAsync(uri, {
-            mimeType:
-              "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            dialogTitle: "Share chapbook DOCX",
-          });
-        } else {
-          Alert.alert("DOCX ready", `Saved to: ${uri}`);
-        }
-      }
-    } catch (e: any) {
-      Alert.alert("Couldn't make DOCX", e?.message ?? "Try again.");
+      const name = title.trim() || "A Chapbook";
+      await deliver(
+        await api.chapbookDocx(name, ids),
+        fileName(name, "docx"),
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "Share chapbook DOCX"
+      );
+    } catch (e) {
+      notify("Couldn't make DOCX", errorText(e));
     } finally {
       setBusy(null);
     }
   };
 
-  const handleOrder = undefined; // removed: print-on-demand was dropped
-
-  const count = selected.size;  return (
+  return (
     <SafeAreaView style={styles.root} edges={["top"]}>
       <View style={styles.topBar}>
         <TouchableOpacity
-          onPress={() => router.back()}
+          onPress={goBack}
           style={styles.backBtn}
           testID="chapbook-back-btn"
         >
@@ -250,6 +169,8 @@ export default function ChapbookScreen() {
 
         {loading ? (
           <ActivityIndicator color={COLORS.red} style={{ marginTop: 20 }} />
+        ) : error ? (
+          <LoadError message={error} onRetry={load} />
         ) : rows.length === 0 ? (
           <Text style={styles.empty} testID="chapbook-empty">
             You haven't finished any poems yet. Tap MARK AS FINISHED on a draft and it will appear here.

@@ -1,39 +1,138 @@
-from fastapi import FastAPI, APIRouter, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Path as PathParam, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, StreamingResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
-import os
+from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError, PyMongoError
+import asyncio
+import hashlib
 import io
-import zipfile
+import json
 import logging
+import os
 import random
 import re
+import secrets
 import uuid
+import zipfile
+from contextlib import asynccontextmanager
 from pathlib import Path
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field, field_validator
 from typing import List, Optional, Literal
-from datetime import datetime, timezone, date, timedelta
+from typing_extensions import Annotated
+from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo
 
 from docx import Document
-from docx.shared import Pt, RGBColor, Inches
+from docx.shared import Pt, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 
-from emergentintegrations.llm.chat import LlmChat, UserMessage
+try:
+    from anthropic import AsyncAnthropic
+except ImportError:  # needs Python 3.10+; without it the app uses curated prompts
+    AsyncAnthropic = None
 
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
 # MongoDB connection
-mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+mongo_url = os.environ.get('MONGO_URL', 'mongodb://127.0.0.1:27017')
+client = AsyncIOMotorClient(mongo_url, serverSelectionTimeoutMS=5000)
+db = client[os.environ.get('DB_NAME', 'poets_muse')]
 
-EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY')
+ANTHROPIC_API_KEY = os.environ.get('ANTHROPIC_API_KEY')
+AI_MODEL = "claude-sonnet-5-6"
+AI_TIMEOUT_SECONDS = float(os.environ.get('AI_TIMEOUT_SECONDS', '12'))
 
-app = FastAPI()
+DEFAULT_CORS_ORIGINS = "http://localhost:8081,http://127.0.0.1:8081"
+CORS_ORIGINS = [
+    o.strip() for o in os.environ.get('CORS_ORIGINS', DEFAULT_CORS_ORIGINS).split(',') if o.strip()
+]
+
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
+
+_indexes_ready = False
+
+
+async def ensure_indexes() -> None:
+    """Create indexes once. Records without an owner (from before device keys) are ignored."""
+    global _indexes_ready
+    if _indexes_ready:
+        return
+    owned = {"owner": {"$type": "string"}}
+    await db.drafts.create_index(
+        [("owner", 1), ("prompt_id", 1)], unique=True, partialFilterExpression=owned)
+    await db.drafts.create_index([("owner", 1), ("finished", 1), ("finished_at", -1)])
+    await db.drafts.create_index([("owner", 1), ("updated_at", -1)])
+    for coll in (db.history, db.favorites):
+        await coll.create_index(
+            [("owner", 1), ("id", 1)], unique=True, partialFilterExpression=owned)
+        await coll.create_index([("owner", 1), ("created_at", -1)])
+    _indexes_ready = True
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    try:
+        await ensure_indexes()
+    except PyMongoError as e:
+        # Keep serving so /api/health can report the problem; it retries this step.
+        logger.error("MongoDB is not ready: %s", e)
+    yield
+    client.close()
+
+
+app = FastAPI(title="The Poet's Muse API", lifespan=lifespan)
 api_router = APIRouter(prefix="/api")
+
+
+@app.exception_handler(PyMongoError)
+async def database_error(_: Request, exc: PyMongoError):
+    logger.error("Database error: %s", exc)
+    return JSONResponse(status_code=503, content={"detail": "The database is unavailable. Please try again."})
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_: Request, exc: RequestValidationError):
+    # The default handler echoes the submitted text back; leave it out.
+    detail = [{"loc": list(e["loc"]), "msg": e["msg"], "type": e["type"]} for e in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": detail})
+
+
+# ------------------------- Ownership -------------------------
+
+DEVICE_KEY_RE = re.compile(r"[A-Za-z0-9_-]{32,128}")
+
+
+def owner_from_key(device_key: str) -> str:
+    """Only a hash of the key is stored, so database contents cannot be used as a key."""
+    return hashlib.sha256(device_key.encode()).hexdigest()
+
+
+async def current_owner(x_device_key: Optional[str] = Header(default=None)) -> str:
+    if not x_device_key or not DEVICE_KEY_RE.fullmatch(x_device_key):
+        raise HTTPException(status_code=401, detail="Missing or invalid device key")
+    return owner_from_key(x_device_key)
+
+
+async def user_today(x_timezone: Optional[str] = Header(default=None)):
+    try:
+        tz = ZoneInfo(x_timezone) if x_timezone else timezone.utc
+    except Exception:
+        tz = timezone.utc
+    return datetime.now(tz).date()
+
+
+Owner = Annotated[str, Depends(current_owner)]
+Today = Annotated[object, Depends(user_today)]
+ItemId = Annotated[str, PathParam(min_length=1, max_length=100)]
 
 Category = Literal["romantic", "grief", "whimsical", "milestone", "oddly_specific", "hope", "spiritual"]
 ALL_CATEGORIES = ["romantic", "grief", "whimsical", "milestone", "oddly_specific", "hope", "spiritual"]
@@ -41,10 +140,25 @@ ALL_CATEGORIES = ["romantic", "grief", "whimsical", "milestone", "oddly_specific
 
 # ------------------------- Models -------------------------
 
+MAX_POEM_CHARS = 50_000
+MAX_CHAPBOOK_POEMS = 500
+
+
+def clean_text(value: str) -> str:
+    """Drop characters that MongoDB or Word cannot store: control codes and broken emoji halves."""
+    return "".join(
+        c for c in value
+        if c in "\n\r\t" or (ord(c) >= 32 and not 0xD800 <= ord(c) <= 0xDFFF and c not in "\ufffe\uffff")
+    )
+
+
+Clean = BeforeValidator(lambda v: clean_text(v) if isinstance(v, str) else v)
+
 class Prompt(BaseModel):
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    persona: str
-    scenario: str
+    id: Annotated[str, Field(min_length=1, max_length=100)] = Field(
+        default_factory=lambda: str(uuid.uuid4()))
+    persona: Annotated[str, Field(max_length=200), Clean]
+    scenario: Annotated[str, Field(max_length=4000), Clean]
     category: Category
     source: Literal["curated", "ai"] = "curated"
     created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
@@ -59,7 +173,7 @@ class SaveFavoriteRequest(BaseModel):
 
 
 class DraftPayload(BaseModel):
-    text: str
+    text: Annotated[str, Field(max_length=MAX_POEM_CHARS), Clean]
 
 
 class Draft(BaseModel):
@@ -86,9 +200,17 @@ class Profile(BaseModel):
 
 
 class ProfilePayload(BaseModel):
-    handle: Optional[str] = None
-    commission_url: Optional[str] = None
+    handle: Optional[Annotated[str, Field(max_length=200), Clean]] = None
+    commission_url: Optional[Annotated[str, Field(max_length=500), Clean]] = None
     watermark_enabled: Optional[bool] = None
+
+    @field_validator("commission_url")
+    @classmethod
+    def check_url(cls, v: Optional[str]) -> Optional[str]:
+        v = (v or "").strip() if v is not None else None
+        if v and (re.search(r"\s", v) or (":" in v.split("/")[0] and not re.match(r"https?://", v, re.I))):
+            raise ValueError("Enter a web address such as janepoet.co or https://janepoet.co")
+        return v
 
 
 # ------------------------- Curated library -------------------------
@@ -167,8 +289,16 @@ CURATED: List[dict] = [
 
 # ------------------------- AI generation -------------------------
 
+AI_PROMPT_SCHEMA = {
+    "type": "object",
+    "properties": {"persona": {"type": "string"}, "scenario": {"type": "string"}},
+    "required": ["persona", "scenario"],
+    "additionalProperties": False,
+}
+
+
 async def generate_ai_prompt(category: Optional[str] = None) -> dict:
-    """Generate a fresh prompt scenario using Claude Sonnet 4.5."""
+    """Generate a fresh prompt scenario using Claude. Falls back to a curated prompt."""
     chosen = category if category and category in ALL_CATEGORIES else random.choice(ALL_CATEGORIES)
 
     category_descriptions = {
@@ -192,38 +322,38 @@ async def generate_ai_prompt(category: Optional[str] = None) -> dict:
         "- Keep it to 2-4 sentences\n"
         "- Never meta-comment; never mention AI; never write the poem\n"
         "- Vary personas: age, gender, background, profession\n\n"
-        "Return ONLY valid minified JSON with exactly these keys: "
-        '{"persona":"First name, age","scenario":"the request in 2-4 sentences"}'
-    )
-
-    chat = LlmChat(
-        api_key=EMERGENT_LLM_KEY,
-        session_id=f"poets-muse-{uuid.uuid4()}",
-        system_message=system_message,
-    ).with_model("anthropic", "claude-sonnet-4-5-20250929")
-
-    user_msg = UserMessage(
-        text=f"Give me a fresh {category_descriptions[chosen]} request. Make it feel unlike anything common. Return only JSON."
+        "persona is a first name and age, like 'Marcus, 47'. scenario is the request itself."
     )
 
     try:
-        response = await chat.send_message(user_msg)
-        text = response.strip()
-        # strip markdown fences if any
-        if text.startswith("```"):
-            text = text.strip("`")
-            if text.startswith("json"):
-                text = text[4:]
-            text = text.strip()
-        import json as _json
-        data = _json.loads(text)
-        persona = str(data.get("persona", "A stranger")).strip()
-        scenario = str(data.get("scenario", "")).strip()
+        if AsyncAnthropic is None:
+            raise RuntimeError("The anthropic package is not installed")
+
+        async with AsyncAnthropic(
+            api_key=ANTHROPIC_API_KEY, timeout=AI_TIMEOUT_SECONDS, max_retries=0,
+        ) as ai:
+            # The SDK timeout applies to each read, so wait_for caps the total.
+            response = await asyncio.wait_for(ai.messages.create(
+                model=AI_MODEL,
+                max_tokens=2000,
+                system=system_message,
+                messages=[{
+                    "role": "user",
+                    "content": f"Give me a fresh request of this kind: {category_descriptions[chosen]}. "
+                               "Make it feel unlike anything common.",
+                }],
+                output_config={"effort": "low", "format": {"type": "json_schema", "schema": AI_PROMPT_SCHEMA}},
+            ), AI_TIMEOUT_SECONDS)
+        if response.stop_reason != "end_turn":
+            raise ValueError(f"no usable reply: {response.stop_reason}")
+        data = json.loads([block.text for block in response.content if block.type == "text"][-1])
+        persona = clean_text(str(data.get("persona") or "A stranger")).strip()[:200]
+        scenario = clean_text(str(data.get("scenario") or "")).strip()[:4000]
         if not scenario:
             raise ValueError("empty scenario")
         return {"persona": persona, "scenario": scenario, "category": chosen, "source": "ai"}
     except Exception as e:
-        logging.warning(f"AI generation failed, falling back to curated: {e}")
+        logger.warning("AI generation failed, falling back to curated: %r", e)
         pool = [p for p in CURATED if p["category"] == chosen]
         pick = random.choice(pool)
         return {**pick, "source": "curated"}
@@ -238,6 +368,22 @@ def pick_curated(category: Optional[str]) -> dict:
     return {**pick, "source": "curated"}
 
 
+# ------------------------- Database helpers -------------------------
+
+HIDDEN = {"_id": 0, "owner": 0}
+
+
+async def _upsert(coll, key: dict, update) -> dict:
+    """Atomic upsert. Two simultaneous first writes can collide on the unique index; the retry updates."""
+    for attempt in range(3):
+        try:
+            return await coll.find_one_and_update(
+                key, update, projection=HIDDEN, upsert=True, return_document=ReturnDocument.AFTER)
+        except DuplicateKeyError:
+            if attempt == 2:
+                raise
+
+
 # ------------------------- Routes -------------------------
 
 @api_router.get("/")
@@ -245,62 +391,77 @@ async def root():
     return {"message": "Poet's Muse API", "prompts_in_library": len(CURATED)}
 
 
+@api_router.get("/health")
+async def health():
+    """Ready only when the database answers. GET /api/ stays a simple liveness check."""
+    await db.command("ping")
+    await ensure_indexes()
+    return {"status": "ok"}
+
+
+@api_router.post("/devices")
+async def create_device():
+    """Issue a random key that identifies this device's poems. It is never stored in readable form."""
+    return {"device_key": secrets.token_urlsafe(32)}
+
+
+@api_router.delete("/data")
+async def delete_all_data(owner: Owner):
+    """Permanently delete everything stored for this device key."""
+    deleted = 0
+    for coll in (db.history, db.favorites, db.drafts):
+        deleted += (await coll.delete_many({"owner": owner})).deleted_count
+    for coll in (db.stats, db.profile):
+        deleted += (await coll.delete_one({"_id": owner})).deleted_count
+    return {"deleted": deleted}
+
+
 @api_router.post("/prompts/generate", response_model=Prompt)
-async def generate_prompt(req: GenerateRequest):
+async def generate_prompt(req: GenerateRequest, owner: Owner, today: Today):
     category = req.category if req.category and req.category != "all" else None
 
     # Hybrid: ~50% AI, 50% curated
-    use_ai = random.random() < 0.5 and EMERGENT_LLM_KEY
-
-    if use_ai:
-        data = await generate_ai_prompt(category)
-    else:
-        data = pick_curated(category)
+    use_ai = bool(ANTHROPIC_API_KEY) and random.random() < 0.5
+    data = await generate_ai_prompt(category) if use_ai else pick_curated(category)
 
     prompt = Prompt(**data)
-    # Save to history
-    await db.history.insert_one(prompt.model_dump())
-    # Bump streak (activity counts even without writing)
-    await _bump_streak(increment_poems=False)
+    await db.history.insert_one({**prompt.model_dump(), "owner": owner})
+    # Activity counts toward the streak even without writing
+    await _bump_streak(owner, today)
     return prompt
 
 
 @api_router.get("/prompts/history", response_model=List[Prompt])
-async def get_history():
-    docs = await db.history.find({}, {"_id": 0}).sort("created_at", -1).to_list(50)
-    return [Prompt(**d) for d in docs]
+async def get_history(owner: Owner):
+    return await db.history.find({"owner": owner}, HIDDEN).sort("created_at", -1).to_list(50)
 
 
 @api_router.delete("/prompts/history/{prompt_id}")
-async def delete_history_item(prompt_id: str):
-    result = await db.history.delete_one({"id": prompt_id})
+async def delete_history_item(prompt_id: ItemId, owner: Owner):
+    result = await db.history.delete_one({"owner": owner, "id": prompt_id})
     return {"deleted": result.deleted_count}
 
 
 @api_router.delete("/prompts/history")
-async def clear_history():
-    result = await db.history.delete_many({})
+async def clear_history(owner: Owner):
+    result = await db.history.delete_many({"owner": owner})
     return {"deleted": result.deleted_count}
 
 
 @api_router.post("/prompts/favorites", response_model=Prompt)
-async def save_favorite(req: SaveFavoriteRequest):
-    existing = await db.favorites.find_one({"id": req.prompt.id}, {"_id": 0})
-    if existing:
-        return Prompt(**existing)
-    await db.favorites.insert_one(req.prompt.model_dump())
-    return req.prompt
+async def save_favorite(req: SaveFavoriteRequest, owner: Owner):
+    key = {"owner": owner, "id": req.prompt.id}
+    return await _upsert(db.favorites, key, {"$setOnInsert": {**req.prompt.model_dump(), "owner": owner}})
 
 
 @api_router.get("/prompts/favorites", response_model=List[Prompt])
-async def get_favorites():
-    docs = await db.favorites.find({}, {"_id": 0}).sort("created_at", -1).to_list(200)
-    return [Prompt(**d) for d in docs]
+async def get_favorites(owner: Owner):
+    return await db.favorites.find({"owner": owner}, HIDDEN).sort("created_at", -1).to_list(200)
 
 
 @api_router.delete("/prompts/favorites/{prompt_id}")
-async def delete_favorite(prompt_id: str):
-    result = await db.favorites.delete_one({"id": prompt_id})
+async def delete_favorite(prompt_id: ItemId, owner: Owner):
+    result = await db.favorites.delete_one({"owner": owner, "id": prompt_id})
     return {"deleted": result.deleted_count}
 
 
@@ -326,131 +487,122 @@ def _word_count(text: str) -> int:
     return len([w for w in text.strip().split() if w])
 
 
-async def _bump_streak(increment_poems: bool = False) -> Stats:
-    today = date.today().isoformat()
-    doc = await db.stats.find_one({"_id": "global"}) or {
-        "_id": "global",
-        "current_streak": 0,
-        "longest_streak": 0,
-        "last_activity_date": None,
-        "poems_written": 0,
-    }
-    last = doc.get("last_activity_date")
-    if last != today:
-        if last:
-            prev_day = (date.today() - timedelta(days=1)).isoformat()
-            doc["current_streak"] = doc.get("current_streak", 0) + 1 if last == prev_day else 1
-        else:
-            doc["current_streak"] = 1
-        doc["longest_streak"] = max(doc.get("longest_streak", 0), doc["current_streak"])
-        doc["last_activity_date"] = today
-
-    if increment_poems:
-        doc["poems_written"] = doc.get("poems_written", 0) + 1
-
-    await db.stats.replace_one({"_id": "global"}, doc, upsert=True)
-    return Stats(
-        current_streak=doc["current_streak"],
-        longest_streak=doc["longest_streak"],
-        last_activity_date=doc["last_activity_date"],
-        poems_written=doc["poems_written"],
-    )
+async def _bump_streak(owner: str, today) -> None:
+    """Record activity for `today` (the user's local date) in one atomic update."""
+    now, yesterday = today.isoformat(), (today - timedelta(days=1)).isoformat()
+    last = {"$ifNull": ["$last_activity_date", ""]}
+    current = {"$ifNull": ["$current_streak", 0]}
+    await _upsert(db.stats, {"_id": owner}, [
+        {"$set": {
+            "current_streak": {"$switch": {
+                "branches": [
+                    # ">=" also covers travelling west, where the local date can go backwards
+                    {"case": {"$gte": [last, now]}, "then": current},
+                    {"case": {"$eq": [last, yesterday]}, "then": {"$add": [current, 1]}},
+                ],
+                "default": 1,
+            }},
+            "last_activity_date": {"$cond": [{"$gt": [last, now]}, last, now]},
+        }},
+        {"$set": {"longest_streak": {"$max": [{"$ifNull": ["$longest_streak", 0]}, "$current_streak"]}}},
+    ])
 
 
 @api_router.get("/stats", response_model=Stats)
-async def get_stats():
-    doc = await db.stats.find_one({"_id": "global"})
-    if not doc:
-        return Stats()
+async def get_stats(owner: Owner):
+    doc = await db.stats.find_one({"_id": owner}) or {}
     return Stats(
         current_streak=doc.get("current_streak", 0),
         longest_streak=doc.get("longest_streak", 0),
         last_activity_date=doc.get("last_activity_date"),
-        poems_written=doc.get("poems_written", 0),
+        # Counted from the poems themselves, so it can never drift
+        poems_written=await db.drafts.count_documents({"owner": owner, "word_count": {"$gt": 0}}),
     )
 
 
 @api_router.get("/drafts/{prompt_id}", response_model=Draft)
-async def get_draft(prompt_id: str):
-    doc = await db.drafts.find_one({"prompt_id": prompt_id}, {"_id": 0})
-    if not doc:
-        return Draft(prompt_id=prompt_id, text="", word_count=0)
-    return Draft(**doc)
+async def get_draft(prompt_id: ItemId, owner: Owner):
+    doc = await db.drafts.find_one({"owner": owner, "prompt_id": prompt_id}, HIDDEN)
+    return doc or Draft(prompt_id=prompt_id, text="", word_count=0)
 
 
 @api_router.put("/drafts/{prompt_id}", response_model=Draft)
-async def save_draft(prompt_id: str, payload: DraftPayload):
-    existing = await db.drafts.find_one({"prompt_id": prompt_id}, {"_id": 0})
-    wc = _word_count(payload.text)
-    draft = Draft(
-        prompt_id=prompt_id,
-        text=payload.text,
-        word_count=wc,
-        finished=bool(existing and existing.get("finished")),
-        finished_at=existing.get("finished_at") if existing else None,
-        prompt_snapshot=existing.get("prompt_snapshot") if existing else None,
-    )
-    await db.drafts.replace_one(
-        {"prompt_id": prompt_id}, draft.model_dump(), upsert=True
-    )
-    was_empty = (not existing) or (not existing.get("text", "").strip())
-    now_has = bool(payload.text.strip())
-    if was_empty and now_has:
-        await _bump_streak(increment_poems=True)
-    else:
-        await _bump_streak(increment_poems=False)
-    return draft
+async def save_draft(prompt_id: ItemId, payload: DraftPayload, owner: Owner, today: Today):
+    key = {"owner": owner, "prompt_id": prompt_id}
+    fields = {
+        "text": payload.text,
+        "word_count": _word_count(payload.text),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
 
+    if not payload.text.strip():
+        # A blank poem cannot be finished, and a blank draft is not worth creating.
+        doc = await db.drafts.find_one_and_update(
+            key, {"$set": {**fields, "finished": False, "finished_at": None}},
+            projection=HIDDEN, return_document=ReturnDocument.AFTER)
+        return doc or Draft(prompt_id=prompt_id, text="", word_count=0)
 
-async def _prompt_snapshot(prompt_id: str) -> Optional[dict]:
-    doc = await db.history.find_one({"id": prompt_id}, {"_id": 0})
-    if not doc:
-        doc = await db.favorites.find_one({"id": prompt_id}, {"_id": 0})
+    doc = await _upsert(db.drafts, key, {
+        "$set": fields,
+        "$setOnInsert": {"finished": False, "finished_at": None},
+    })
+    if not doc.get("prompt_snapshot"):
+        # Keep the request with the poem, so clearing History later cannot lose it.
+        snapshot = await _prompt_snapshot(owner, prompt_id)
+        if snapshot:
+            await db.drafts.update_one(key, {"$set": {"prompt_snapshot": snapshot}})
+            doc["prompt_snapshot"] = snapshot
+    await _bump_streak(owner, today)
     return doc
 
 
+async def _prompt_snapshot(owner: str, prompt_id: str) -> Optional[dict]:
+    key = {"owner": owner, "id": prompt_id}
+    return await db.history.find_one(key, HIDDEN) or await db.favorites.find_one(key, HIDDEN)
+
+
 @api_router.post("/drafts/{prompt_id}/finish", response_model=Draft)
-async def finish_draft(prompt_id: str):
-    existing = await db.drafts.find_one({"prompt_id": prompt_id}, {"_id": 0})
-    if not existing or not (existing.get("text") or "").strip():
+async def finish_draft(prompt_id: ItemId, owner: Owner, today: Today):
+    doc = await db.drafts.find_one_and_update(
+        {"owner": owner, "prompt_id": prompt_id, "word_count": {"$gt": 0}},
+        {"$set": {"finished": True, "finished_at": datetime.now(timezone.utc).isoformat()}},
+        projection=HIDDEN, return_document=ReturnDocument.AFTER)
+    if not doc:
         raise HTTPException(status_code=400, detail="Cannot finish an empty draft")
-    snapshot = existing.get("prompt_snapshot") or await _prompt_snapshot(prompt_id)
-    updated = {
-        **existing,
-        "finished": True,
-        "finished_at": datetime.now(timezone.utc).isoformat(),
-        "prompt_snapshot": snapshot,
-    }
-    await db.drafts.replace_one({"prompt_id": prompt_id}, updated, upsert=True)
-    await _bump_streak(increment_poems=False)
-    return Draft(**updated)
+    await _bump_streak(owner, today)
+    return doc
 
 
 @api_router.post("/drafts/{prompt_id}/unfinish", response_model=Draft)
-async def unfinish_draft(prompt_id: str):
-    existing = await db.drafts.find_one({"prompt_id": prompt_id}, {"_id": 0})
-    if not existing:
+async def unfinish_draft(prompt_id: ItemId, owner: Owner):
+    doc = await db.drafts.find_one_and_update(
+        {"owner": owner, "prompt_id": prompt_id},
+        {"$set": {"finished": False, "finished_at": None}},
+        projection=HIDDEN, return_document=ReturnDocument.AFTER)
+    if not doc:
         raise HTTPException(status_code=404, detail="No draft")
-    updated = {**existing, "finished": False, "finished_at": None}
-    await db.drafts.replace_one({"prompt_id": prompt_id}, updated, upsert=True)
-    return Draft(**updated)
+    return doc
+
+
+async def _finished_drafts(owner: str) -> List[dict]:
+    return await db.drafts.find(
+        {"owner": owner, "finished": True}, HIDDEN).sort("finished_at", -1).to_list(500)
 
 
 @api_router.get("/completed")
-async def list_completed():
-    docs = await db.drafts.find({"finished": True}, {"_id": 0}).sort("finished_at", -1).to_list(500)
-    out = []
-    for d in docs:
-        snap = d.get("prompt_snapshot") or await _prompt_snapshot(d["prompt_id"])
-        out.append({"draft": Draft(**d).model_dump(), "prompt": snap})
-    return out
+async def list_completed(owner: Owner):
+    return [
+        {"draft": Draft(**d).model_dump(), "prompt": d.get("prompt_snapshot")}
+        for d in await _finished_drafts(owner)
+    ]
 
 
 # ------------------------- Chapbook DOCX + Portfolio ZIP -------------------------
 
 class ChapbookDocxRequest(BaseModel):
-    title: str = "Letters from Strangers"
-    prompt_ids: List[str] = Field(default_factory=list)
+    title: Annotated[str, Field(max_length=200), Clean] = "Letters from Strangers"
+    # Empty means "every finished poem"
+    prompt_ids: List[str] = Field(default_factory=list, max_length=MAX_CHAPBOOK_POEMS)
 
 
 def _safe_filename(s: str) -> str:
@@ -458,23 +610,27 @@ def _safe_filename(s: str) -> str:
     return s[:60] or "untitled"
 
 
-async def _profile_doc() -> dict:
-    doc = await db.profile.find_one({"_id": "me"}, {"_id": 0}) or {
+async def _profile_doc(owner: str) -> dict:
+    doc = await db.profile.find_one({"_id": owner}, {"_id": 0}) or {
         "handle": "", "commission_url": "", "watermark_enabled": False,
     }
     return doc
 
 
 @api_router.post("/chapbook/docx")
-async def chapbook_docx(req: ChapbookDocxRequest):
+async def chapbook_docx(req: ChapbookDocxRequest, owner: Owner):
     # Gather finished drafts matching the requested prompt_ids (preserve selection order).
-    finished = await db.drafts.find({"finished": True}, {"_id": 0}).to_list(500)
-    index = {d["prompt_id"]: d for d in finished}
-    picks = [index[pid] for pid in req.prompt_ids if pid in index] or finished
-    if not picks:
+    finished = await _finished_drafts(owner)
+    if not finished:
         raise HTTPException(status_code=400, detail="No finished poems to compile")
+    picks = finished
+    if req.prompt_ids:
+        index = {d["prompt_id"]: d for d in finished}
+        picks = [index[pid] for pid in dict.fromkeys(req.prompt_ids) if pid in index]
+        if not picks:
+            raise HTTPException(status_code=400, detail="None of the selected poems are finished")
 
-    profile = await _profile_doc()
+    profile = await _profile_doc(owner)
     wm_on = bool(profile.get("watermark_enabled"))
     handle = profile.get("handle", "")
     url = profile.get("commission_url", "")
@@ -518,7 +674,7 @@ async def chapbook_docx(req: ChapbookDocxRequest):
     doc.add_page_break()
 
     for i, d in enumerate(picks, start=1):
-        snap = d.get("prompt_snapshot") or await _prompt_snapshot(d["prompt_id"]) or {}
+        snap = d.get("prompt_snapshot") or {}
 
         kicker = doc.add_paragraph()
         kr = kicker.add_run(
@@ -563,11 +719,11 @@ async def chapbook_docx(req: ChapbookDocxRequest):
 
 
 @api_router.get("/portfolio/zip")
-async def portfolio_zip():
-    finished = await db.drafts.find({"finished": True}, {"_id": 0}).sort("finished_at", -1).to_list(500)
+async def portfolio_zip(owner: Owner):
+    finished = await _finished_drafts(owner)
     if not finished:
         raise HTTPException(status_code=404, detail="No finished poems yet")
-    profile = await _profile_doc()
+    profile = await _profile_doc(owner)
     handle = profile.get("handle", "")
 
     buf = io.BytesIO()
@@ -584,7 +740,7 @@ async def portfolio_zip():
     with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         used = set()
         for i, d in enumerate(finished, start=1):
-            snap = d.get("prompt_snapshot") or await _prompt_snapshot(d["prompt_id"]) or {}
+            snap = d.get("prompt_snapshot") or {}
             finished_at = (d.get("finished_at") or "")[:10]  # YYYY-MM-DD
             persona_slug = _safe_filename(snap.get("persona", "poem"))
             base = f"{finished_at or 'undated'}_{str(i).zfill(3)}_{persona_slug}"
@@ -620,66 +776,43 @@ async def portfolio_zip():
 
 
 @api_router.delete("/drafts/{prompt_id}")
-async def delete_draft(prompt_id: str):
-    result = await db.drafts.delete_one({"prompt_id": prompt_id})
+async def delete_draft(prompt_id: ItemId, owner: Owner):
+    result = await db.drafts.delete_one({"owner": owner, "prompt_id": prompt_id})
     return {"deleted": result.deleted_count}
 
 
-@api_router.get("/drafts")
-async def list_drafts():
-    docs = await db.drafts.find({}, {"_id": 0}).sort("updated_at", -1).to_list(200)
-    return [Draft(**d) for d in docs]
+@api_router.get("/drafts", response_model=List[Draft])
+async def list_drafts(owner: Owner):
+    return await db.drafts.find({"owner": owner}, HIDDEN).sort("updated_at", -1).to_list(200)
 
 
 # ------------------------- Profile (poet handle / watermark) -------------------------
 
 @api_router.get("/profile", response_model=Profile)
-async def get_profile():
-    doc = await db.profile.find_one({"_id": "me"}, {"_id": 0})
-    if not doc:
-        return Profile()
-    return Profile(**doc)
+async def get_profile(owner: Owner):
+    return await _profile_doc(owner)
 
 
 @api_router.put("/profile", response_model=Profile)
-async def update_profile(payload: ProfilePayload):
-    doc = await db.profile.find_one({"_id": "me"}) or {
-        "_id": "me",
-        "handle": "",
-        "commission_url": "",
-        "watermark_enabled": False,
-    }
+async def update_profile(payload: ProfilePayload, owner: Owner):
+    changes = {}
     if payload.handle is not None:
-        doc["handle"] = payload.handle.strip().lstrip("@")[:40]
+        changes["handle"] = payload.handle.strip().lstrip("@")[:40]
     if payload.commission_url is not None:
-        doc["commission_url"] = payload.commission_url.strip()[:120]
+        changes["commission_url"] = payload.commission_url[:120]
     if payload.watermark_enabled is not None:
-        doc["watermark_enabled"] = bool(payload.watermark_enabled)
-    await db.profile.replace_one({"_id": "me"}, doc, upsert=True)
-    return Profile(
-        handle=doc.get("handle", ""),
-        commission_url=doc.get("commission_url", ""),
-        watermark_enabled=doc.get("watermark_enabled", False),
-    )
+        changes["watermark_enabled"] = payload.watermark_enabled
+    if changes:
+        await _upsert(db.profile, {"_id": owner}, {"$set": changes})
+    return await _profile_doc(owner)
 
 
 app.include_router(api_router)
 
+# Phones do not use CORS. Browsers may only call the API from these sites.
 app.add_middleware(
     CORSMiddleware,
-    allow_credentials=True,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=CORS_ORIGINS,
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_headers=["Content-Type", "X-Device-Key", "X-Timezone"],
 )
-
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
-
-
-@app.on_event("shutdown")
-async def shutdown_db_client():
-    client.close()

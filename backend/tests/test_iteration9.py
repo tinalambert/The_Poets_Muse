@@ -1,17 +1,15 @@
 """Iteration 9 tests: MARK AS FINISHED / Completed / Chapbook-from-completed."""
 import os
 import pytest
-import requests
+from conftest import new_client
 
-BASE_URL = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "https://prompt-poet-1.preview.emergentagent.com").rstrip("/")
+BASE_URL = os.environ["API_URL"]  # set by conftest.py
 API = f"{BASE_URL}/api"
 
 
 @pytest.fixture(scope="module")
 def s():
-    sess = requests.Session()
-    sess.headers.update({"Content-Type": "application/json"})
-    return sess
+    return new_client()
 
 
 @pytest.fixture(scope="module")

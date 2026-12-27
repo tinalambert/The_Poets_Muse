@@ -3,6 +3,20 @@ const { getDefaultConfig } = require("expo/metro-config");
 const path = require('path');
 const { FileStore } = require('metro-cache');
 
+// "export:embed" makes the bundle inside a real iOS or Android app. The server address is
+// fixed at that point, so stop rather than ship an app that cannot reach its server.
+const args = process.argv;
+const devFlag = args.indexOf('--dev');
+const isDevBundle = devFlag !== -1 && args[devFlag + 1] !== 'false';
+if (args.includes('export:embed') && !isDevBundle) {
+  const url = process.env.EXPO_PUBLIC_BACKEND_URL || '';
+  if (!/^https:\/\/[^/\s]+\.[^/\s]+\/?$/.test(url)) {
+    throw new Error(
+      `EXPO_PUBLIC_BACKEND_URL must be the server's https:// address (it is "${url}"). Set it in eas.json.`
+    );
+  }
+}
+
 const config = getDefaultConfig(__dirname);
 
 // Use a stable on-disk store (shared across web/android)

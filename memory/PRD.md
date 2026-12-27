@@ -17,13 +17,16 @@ A random poetry prompt generator for a typewriter poet. When tapped, it returns 
 ## Export Formats
 | Output | Route | Library | Notes |
 |---|---|---|---|
-| Instagram PNG | Export screen | react-native-view-shot | 1080×1350 or 1080×1080 |
+| Instagram PNG | Export screen | react-native-view-shot (html2canvas on web) | 1080×1350 or 1080×1080; taller for long poems |
 | Single-card PDF | Export screen | expo-print | A6 postcard |
 | Chapbook PDF | Chapbook screen | expo-print | A5, cover + one poem/page |
 | Chapbook DOCX | Chapbook screen | python-docx (backend) | Word/Pages/Google Docs compatible |
 | Portfolio ZIP | Completed tab | Python `zipfile` | README + one `.txt` per finished poem |
 
 ## API (FastAPI, `/api` prefix)
+Every route except `/`, `/health`, `/devices` and `/prompts/categories` needs an `X-Device-Key` header, and only sees that key's data. `X-Timezone` sets the streak's local date.
+- Devices: `POST /devices` → `{device_key}`; `DELETE /data` deletes everything for the key
+- Health: `GET /health` (503 when the database is down)
 - Prompts: `POST /prompts/generate`, `GET/DELETE /prompts/history[/:id]`, `POST/GET/DELETE /prompts/favorites[/:id]`, `GET /prompts/categories`
 - Stats: `GET /stats`
 - Drafts: `GET /drafts`, `GET/PUT/DELETE /drafts/{prompt_id}`, `POST /drafts/{prompt_id}/finish`, `POST /drafts/{prompt_id}/unfinish`
@@ -33,7 +36,7 @@ A random poetry prompt generator for a typewriter poet. When tapped, it returns 
 - **Portfolio ZIP**: `GET /portfolio/zip` → streaming zip
 
 ## MongoDB Collections
-`history`, `favorites` (uuid4 `id`); `drafts` (keyed by `prompt_id`, carries `finished` + `finished_at` + `prompt_snapshot`); `stats` (`_id="global"`); `profile` (`_id="me"`). `_id` never in responses.
+`history`, `favorites` (uuid4 `id`); `drafts` (keyed by `prompt_id`, carries `finished` + `finished_at` + `prompt_snapshot`); `stats` and `profile` (`_id` = owner). `history`, `favorites` and `drafts` carry `owner`, the SHA-256 of the device key. `_id` and `owner` are never in responses.
 
 ## Categories (7 + All)
 Romantic, Grief, Hope, Spiritual, Whimsical, Milestones, Oddly Specific. ~55 curated scenarios + Claude Sonnet 4.5 hybrid (50/50).
@@ -48,7 +51,7 @@ On `draft-finish-btn` tap, `finished-stamp` overlay:
 Unfinishing does NOT replay.
 
 ## Mocked / External
-- **Claude Sonnet 4.5** via `emergentintegrations` (`EMERGENT_LLM_KEY`).
+- **Claude Sonnet 5.6** via Anthropic's `anthropic` package (`ANTHROPIC_API_KEY`, optional).
 - `expo-notifications` (native-only daily prompts).
 - `react-native-view-shot` (PNG).
 - `expo-print` (PDF).

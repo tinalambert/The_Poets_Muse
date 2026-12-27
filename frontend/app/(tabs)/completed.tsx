@@ -7,49 +7,41 @@ import {
   TouchableOpacity,
   RefreshControl,
   ScrollView,
-  Platform,
-  Alert,
   ActivityIndicator,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
-import * as Sharing from "expo-sharing";
-import * as FileSystem from "expo-file-system";
 import {
   api,
   CATEGORIES,
   CATEGORY_LABELS,
   type Category,
-  type Prompt,
+  type CompletedRow,
 } from "../../src/api";
+import { errorText, notify } from "../../src/dialog";
+import LoadError from "../../src/LoadError";
+import { deliver } from "../../src/files";
 import { COLORS, FONTS, CATEGORY_COLORS } from "../../src/theme";
-
-type Row = {
-  draft: {
-    prompt_id: string;
-    text: string;
-    word_count: number;
-    finished_at: string | null;
-    prompt_snapshot?: Prompt | null;
-  };
-  prompt: Prompt | null;
-};
-
-const BASE = process.env.EXPO_PUBLIC_BACKEND_URL || "";
 
 export default function CompletedScreen() {
   const router = useRouter();
-  const [rows, setRows] = useState<Row[]>([]);
+  const [rows, setRows] = useState<CompletedRow[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const [filter, setFilter] = useState<Category | "all">("all");
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
       const data = await api.completed();
-      setRows(data as Row[]);
-    } catch {}
+      setRows(data);
+      setError(null);
+      setLoaded(true);
+    } catch (e) {
+      setError(errorText(e));
+    }
   }, []);
 
   useFocusEffect(
@@ -82,7 +74,7 @@ export default function CompletedScreen() {
     return m;
   }, [rows]);
 
-  const openDraft = (r: Row) => {
+  const openDraft = (r: CompletedRow) => {
     const p = r.prompt || r.draft.prompt_snapshot;
     router.push({
       pathname: "/draft/[id]",
@@ -97,34 +89,20 @@ export default function CompletedScreen() {
 
   const handleExportZip = async () => {
     if (rows.length === 0) {
-      Alert.alert("Nothing to export", "Finish a poem first.");
+      notify("Nothing to export", "Finish a poem first.");
       return;
     }
     setBusy(true);
     try {
-      if (Platform.OS === "web") {
-        const a = (globalThis as any).document.createElement("a");
-        a.href = `${BASE}/api/portfolio/zip`;
-        a.download = "poets-muse-portfolio.zip";
-        a.click();
-      } else {
-        const target =
-          (FileSystem as any).cacheDirectory + "poets-muse-portfolio.zip";
-        const { uri } = await FileSystem.downloadAsync(
-          `${BASE}/api/portfolio/zip`,
-          target
-        );
-        if (await Sharing.isAvailableAsync()) {
-          await Sharing.shareAsync(uri, {
-            mimeType: "application/zip",
-            dialogTitle: "Export portfolio",
-          });
-        } else {
-          Alert.alert("Zip saved", `Saved to: ${uri}`);
-        }
-      }
-    } catch (e: any) {
-      Alert.alert("Couldn't export", e?.message ?? "Try again.");
+      const day = new Date().toISOString().slice(0, 10);
+      await deliver(
+        await api.portfolioZip(),
+        `poets-muse-portfolio-${day}.zip`,
+        "application/zip",
+        "Export portfolio"
+      );
+    } catch (e) {
+      notify("Couldn't export", errorText(e));
     } finally {
       setBusy(false);
     }
@@ -192,7 +170,7 @@ export default function CompletedScreen() {
               testID={`completed-filter-${c}`}
             >
               <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                {CATEGORY_LABELS[c]} {count > 0 ? `· ${count}` : ""}
+                {count > 0 ? `${CATEGORY_LABELS[c]} · ${count}` : CATEGORY_LABELS[c]}
               </Text>
             </TouchableOpacity>
           );
@@ -235,18 +213,21 @@ export default function CompletedScreen() {
             </TouchableOpacity>
           );
         }}
+        ListHeaderComponent={error ? <LoadError message={error} onRetry={load} /> : null}
         ListEmptyComponent={
-          <View style={styles.empty} testID="completed-empty">
-            <Ionicons name="checkmark-done-outline" size={56} color={COLORS.inkFaint} />
-            <Text style={styles.emptyTitle}>
-              {rows.length === 0 ? "Nothing finished yet." : "Nothing in this mood yet."}
-            </Text>
-            <Text style={styles.emptyBody}>
-              {rows.length === 0
-                ? "When a poem feels done, tap MARK AS FINISHED on its draft and it'll land here."
-                : "Try a different mood filter."}
-            </Text>
-          </View>
+          error || !loaded ? null : (
+            <View style={styles.empty} testID="completed-empty">
+              <Ionicons name="checkmark-done-outline" size={56} color={COLORS.inkFaint} />
+              <Text style={styles.emptyTitle}>
+                {rows.length === 0 ? "Nothing finished yet." : "Nothing in this mood yet."}
+              </Text>
+              <Text style={styles.emptyBody}>
+                {rows.length === 0
+                  ? "When a poem feels done, tap MARK AS FINISHED on its draft and it'll land here."
+                  : "Try a different mood filter."}
+              </Text>
+            </View>
+          )
         }
       />
     </SafeAreaView>
