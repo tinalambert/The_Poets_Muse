@@ -18,6 +18,8 @@ if (args.includes('export:embed') && !isDevBundle) {
 }
 
 const config = getDefaultConfig(__dirname);
+// The address is baked into cached code, so a new address must not reuse old cache entries.
+config.cacheVersion = `${config.cacheVersion || ''}|${process.env.EXPO_PUBLIC_BACKEND_URL || ''}`;
 
 // Use a stable on-disk store (shared across web/android)
 const root = process.env.METRO_CACHE_ROOT || path.join(__dirname, '.metro-cache');

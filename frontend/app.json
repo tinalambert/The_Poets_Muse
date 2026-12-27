@@ -11,7 +11,8 @@
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
-        "NSPhotoLibraryAddUsageDescription": "Save your typewriter poem cards"
+        "NSPhotoLibraryAddUsageDescription": "Save your typewriter poem cards",
+        "ITSAppUsesNonExemptEncryption": false
       },
       "bundleIdentifier": "app.emergent.promptpoet1fd2f76c2"
     },
@@ -21,7 +22,11 @@
         "backgroundColor": "#F4F1EA"
       },
       "edgeToEdgeEnabled": true,
-      "permissions": [],
+      "permissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
+      ],
       "package": "com.emergent.promptpoet.jlgigx",
       "blockedPermissions": [
         "android.permission.READ_EXTERNAL_STORAGE",
@@ -60,6 +65,13 @@
     ],
     "experiments": {
       "typedRoutes": true
-    }
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "ea0f9f70-1891-4c94-9d99-0ac4ff5e0d9b"
+      }
+    },
+    "owner": "tinalamberts-team"
   }
 }
